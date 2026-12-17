@@ -1,5 +1,5 @@
 x-app: &app
-  image: ${CAJEER_IMAGE:-cajeerbots:1.0.7}
+  image: ${CAJEER_IMAGE:-cajeerbots:1.0.8}
   build:
     context: .
     dockerfile: docker/api.Dockerfile
@@ -64,6 +64,34 @@ services:
       migrate: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+  console:
+    # Opt-in during mixed-version upgrade rehearsals; enable explicitly for 1.0.8 deployments.
+    profiles: [console]
+    image: ${CAJEER_IMAGE:-cajeerbots:1.0.8}
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    command: ["node", "apps/console/server.mjs"]
+    user: "10001:10001"
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      CONSOLE_HOST: 0.0.0.0
+      CONSOLE_PORT: "4173"
+      CONSOLE_API_URL: http://api:3000
+      CONSOLE_PUBLIC_ORIGIN: ${APP_PUBLIC_URL:?APP_PUBLIC_URL is required}
+    ports: ["127.0.0.1:${CAJEER_CONSOLE_HOST_PORT:-4173}:4173"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/console/',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 12

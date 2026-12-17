@@ -51,8 +51,8 @@ on:
       baseline_ref:
         description: Exact RC6 commit SHA
         required: true
-      previous_106_sha:
-        description: 'Exact immutable 1.0.6 source commit SHA for upgrade rehearsal'
+      previous_107_sha:
+        description: 'Exact immutable 1.0.7 source commit SHA for upgrade rehearsal'
         required: true
       events:
         description: Events per phase
@@ -234,6 +234,7 @@ jobs:
           pnpm test:runtime-reliability
           pnpm test:release-automation
           pnpm test:production-operations
+          pnpm test:console-core
           pnpm test:production-ga
           node --test scripts/rc3-security.test.mjs
           pnpm test:e2e
@@ -287,30 +288,30 @@ jobs:
           jq -e '.commit == "40550b595866099d4390a26a00b5d60650da439f"' "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.manifest.json"
           docker load --input "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.image.tar.gz"
           test "$(docker image inspect --format '{{.Id}}' cajeerbots:1.0.0)" = sha256:442e91aa9fe026983fce4e024f0152300c828bc0e22cfbf30599efe0dcd91618
-      - name: Check out exact 1.0.6 source baseline
+      - name: Check out exact 1.0.7 source baseline
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.previous_106_sha || vars.CAJEER_PREVIOUS_106_SHA }}
-          path: .tmp/stable-106
+          ref: ${{ inputs.previous_107_sha || vars.CAJEER_PREVIOUS_107_SHA }}
+          path: .tmp/stable-107
           persist-credentials: false
-      - name: Build 1.0.6 acceptance baseline
+      - name: Build 1.0.7 acceptance baseline
         env:
-          PREVIOUS_SHA: ${{ inputs.previous_106_sha || vars.CAJEER_PREVIOUS_106_SHA }}
+          PREVIOUS_SHA: ${{ inputs.previous_107_sha || vars.CAJEER_PREVIOUS_107_SHA }}
         run: |
           set -euo pipefail
           [[ "$PREVIOUS_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test "$(git -C .tmp/stable-106 rev-parse HEAD)" = "$PREVIOUS_SHA"
-          test "$(cat .tmp/stable-106/VERSION)" = 1.0.6
-          test -s .tmp/stable-106/pnpm-lock.yaml
-          docker build --label org.opencontainers.image.revision="$PREVIOUS_SHA" -f .tmp/stable-106/docker/api.Dockerfile -t cajeerbots:acceptance-106 .tmp/stable-106
+          test "$(git -C .tmp/stable-107 rev-parse HEAD)" = "$PREVIOUS_SHA"
+          test "$(cat .tmp/stable-107/VERSION)" = 1.0.7
+          test -s .tmp/stable-107/pnpm-lock.yaml
+          docker build --label org.opencontainers.image.revision="$PREVIOUS_SHA" -f .tmp/stable-107/docker/api.Dockerfile -t cajeerbots:acceptance-107 .tmp/stable-107
       - name: Full production rehearsal
         id: rehearsal
         env:
           CAJEER_REHEARSAL_ISOLATED: '1'
-          CAJEER_PREVIOUS_SOURCE_COMMIT: ${{ inputs.previous_106_sha || vars.CAJEER_PREVIOUS_106_SHA }}
+          CAJEER_PREVIOUS_SOURCE_COMMIT: ${{ inputs.previous_107_sha || vars.CAJEER_PREVIOUS_107_SHA }}
           REHEARSAL_EVENTS: ${{ inputs.events || '1000' }}
           REHEARSAL_MIN_RPS: '10'
-        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:${{ steps.release-version.outputs.value }} "$RUNNER_TEMP/rehearsal.json" "$REHEARSAL_EVENTS" 16 cajeerbots:1.0.0 cajeerbots:acceptance-106
+        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:${{ steps.release-version.outputs.value }} "$RUNNER_TEMP/rehearsal.json" "$REHEARSAL_EVENTS" 16 cajeerbots:1.0.0 cajeerbots:acceptance-107
       - name: Save production rehearsal report
         if: ${{ always() && (steps.rehearsal.outcome == 'success' || steps.rehearsal.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
@@ -429,7 +430,7 @@ jobs:
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           # CajeerBots $version — Stable Release
 
-          Production Operations: verified monitoring, backup and load acceptance; signed and independently verified release bundle, exact tested runtime image, dependency and container audit, full production rehearsal, and direct 1.0.6 to $version upgrade/restore.
+          Production Operations: verified monitoring, backup and load acceptance; signed and independently verified release bundle, exact tested runtime image, dependency and container audit, full production rehearsal, and direct 1.0.7 to $version upgrade/restore.
 
           Verified source: $GITHUB_SHA
           Production runtime image: \`$image\`

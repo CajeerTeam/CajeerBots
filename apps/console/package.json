@@ -1,0 +1,11 @@
+{
+  "name": "@cajeerbots/console",
+  "version": "1.0.8",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "node --check server.mjs && node --check public/app.js",
+    "start": "node server.mjs"
+  }
+}

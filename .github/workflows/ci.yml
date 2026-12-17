@@ -72,6 +72,7 @@ jobs:
       - run: pnpm test:runtime-reliability
       - run: pnpm test:release-automation
       - run: pnpm test:production-operations
+      - run: pnpm test:console-core
       - run: pnpm test:production-ga
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
@@ -83,8 +84,12 @@ jobs:
           docker compose --env-file .env.production -f docker-compose.prod.yml build
       - name: Start isolated production Compose and verify services
         run: |
-          docker compose --env-file .env.production -f docker-compose.prod.yml up -d --wait --wait-timeout 240
+          docker compose --env-file .env.production -f docker-compose.prod.yml --profile console up -d --wait --wait-timeout 240
           curl --fail --silent http://127.0.0.1:3000/api/health
+          curl --fail --silent http://127.0.0.1:4173/console/ | grep -q "Management Console"
+          # Console service must have no DB password, JWT signing key, admin bootstrap token or secrets.
+          docker compose --env-file .env.production -f docker-compose.prod.yml --profile console exec -T console node -e "for(const k of ['DATABASE_URL','JWT_SECRET','CAJEER_ADMIN_TOKEN','SECRETS_ENCRYPTION_KEY'])if(process.env[k])process.exit(1)"
+          test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4173/console/api/data/communities)" = 401
           # Verify the real, authenticated Prometheus endpoint and its exposition format.
           docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api node -e "fetch('http://127.0.0.1:3000/api/system/metrics',{headers:{'x-api-key':process.env.CAJEER_ADMIN_TOKEN}}).then(async r=>{const t=await r.text();if(!r.ok||!r.headers.get('content-type')?.includes('text/plain')||!t.includes('cajeer_http_requests_total')||!t.includes('cajeer_api_ready'))process.exit(1)}).catch(()=>process.exit(1))"
           node scripts/production-ops-load.mjs http://127.0.0.1:3000/api/health 30 2 5000 0

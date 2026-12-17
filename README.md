@@ -85,3 +85,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api
 ## Production rehearsal
 
 `pnpm rehearsal:production BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_106_IMAGE` запускает отдельные Compose-проекты, проверяет фактический upgrade RC6, 1.0.0 и 1.0.6 → 1.0.7, восстановление данных и новые записи после обновления. Требуется `CAJEER_REHEARSAL_ISOLATED=1`. Операции полного backup/restore: `pnpm instance:backup`, `instance:verify`, `instance:restore`, `instance:start`, `instance:upgrade`. См. [руководство](RELEASE_VALIDATION_1.0.7.md).
+
+## Management Console (1.0.8)
+
+Новая панель доступна по `https://<ваш-домен>/console/` после запуска сервиса `console` с профилем `--profile console` и настройки HTTPS reverse proxy. Пример production конфигурации: `docker/nginx/cajeerbots.conf`. В development допускается `http://127.0.0.1:4173/console/`. Полная процедура: [RELEASE_VALIDATION_1.0.8.md](RELEASE_VALIDATION_1.0.8.md).

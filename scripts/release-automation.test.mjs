@@ -34,7 +34,7 @@ async function fixture(t) {
     baselineVersion:'1.0.0-rc.6',targetVersion:version,baselineImageId:'sha256:'+'c'.repeat(64),targetImageId:imageId,count:1000,concurrency:16,
     phases:[...requiredPhases.slice(0,2),'production-ga-capacity-cutover',...requiredPhases.slice(2),'stable-patch-upgrade-restore','previous-patch-upgrade-restore'].map(name=>({name,passed:true,durationMs:120,result:{passed:true,count:1000,drainMs:300,id:'original',communityId:'community',baselineVersion:'1.0.0',baselineImageId:'sha256:442e91aa9fe026983fce4e024f0152300c828bc0e22cfbf30599efe0dcd91618',targetVersion:version,upgraded:true,restored:true,load:{passed:true,failed:0,succeeded:1000,errors:[],rps:100,p95Ms:25}}}))};
   Object.assign(report.phases.find(p=>p.name==='production-ga-capacity-cutover').result,{capacityReleased:true,communitiesCreated:6,botsCreated:11});
-  Object.assign(report.phases.at(-1).result,{baselineVersion:'1.0.6',baselineCommit:prev,baselineImageId:'sha256:'+'e'.repeat(64),maintenanceJobsMigrated:true,postUpgrade:{id:'new',communityId:'new-community',count:1000,drainMs:300,load:{passed:true,failed:0,succeeded:1000,errors:[],rps:100,p95Ms:25}}});
+  Object.assign(report.phases.at(-1).result,{baselineVersion:'1.0.7',baselineCommit:prev,baselineImageId:'sha256:'+'e'.repeat(64),maintenanceJobsMigrated:true,postUpgrade:{id:'new',communityId:'new-community',count:1000,drainMs:300,load:{passed:true,failed:0,succeeded:1000,errors:[],rps:100,p95Ms:25}}});
   const audit={metadata:{vulnerabilities:{high:0,critical:0}}};
   const sbom={bomFormat:'CycloneDX',specVersion:'1.5',metadata:{component:{version}},components:[{name:'nodejs'},{purl:'pkg:deb/debian/libc6@1'}]};
   const containerAudit={ArtifactType:'container_image',Metadata:{ImageID:imageId},Results:[{Class:'os-pkgs',Vulnerabilities:[]}]};
@@ -135,7 +135,7 @@ test('older GitHub API without digest downloads and checks actual bytes',async t
 });
 
 test('GHCR publisher loads exact signed image, pushes once and verifies pulled image digest',async t=>{
-  const f=await fixture(t);const calls=[];const registry='ghcr.io/cajeerteam/cajeerbots:1.0.7';
+  const f=await fixture(t);const calls=[];const registry='ghcr.io/cajeerteam/cajeerbots:1.0.8';
   const docker=async (args,opts={})=>{
     calls.push(args);
     if(args[0]==='load'||args[0]==='tag'||args[0]==='push'||args[0]==='pull')return '';
@@ -156,7 +156,7 @@ test('GHCR publisher refuses to overwrite a registry tag with a different tested
     calls.push(args);
     if(['load','pull'].includes(args[0]))return '';
     if(args[0]==='manifest')return '{}';
-    if(args[0]==='image'&&args.includes('{{.Id}}'))return args.at(-1)==='cajeerbots:1.0.7'?f.imageId:'sha256:'+'f'.repeat(64);
+    if(args[0]==='image'&&args.includes('{{.Id}}'))return args.at(-1)==='cajeerbots:1.0.8'?f.imageId:'sha256:'+'f'.repeat(64);
     if(args[0]==='image')return commit;
     throw Error('Unexpected docker command');
   };

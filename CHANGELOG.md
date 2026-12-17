@@ -1,3 +1,10 @@
+## [1.0.8] — Console Core
+
+- Реальная Management Console: защищённая авторизация с TOTP/recovery code, автоматическая refresh rotation, выход и CSRF, ограничения same-origin.
+- Веб-интерфейс с настоящими данными API: обзор, здоровье системы, сообщества, подключённые боты, активные сессии, профиль и scopes.
+- Production Compose и Nginx reverse-proxy, regression tests для BFF и обновление 1.0.7 → 1.0.8.
+- В production допускается только HTTPS; ограниченный HTTP-разработческий режим — только на loopback.
+
 ## [1.0.7] - 2026-12-18 — Production GA candidate
 
 - Implement verified signed-bundle deployment, upgrade from 1.0.6, status, pause and safe resume for the GA profile without limited-pilot quotas.

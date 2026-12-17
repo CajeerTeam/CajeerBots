@@ -1,5 +1,5 @@
 x-app: &app
-  image: cajeerbots:1.0.7
+  image: cajeerbots:1.0.8
   build: {context: ., dockerfile: docker/api.Dockerfile}
   env_file: .env
   environment:
@@ -59,6 +59,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+  console:
+    profiles: [app]
+    image: cajeerbots:1.0.8
+    build: {context: ., dockerfile: docker/api.Dockerfile}
+    command: ["node", "apps/console/server.mjs"]
+    environment:
+      NODE_ENV: development
+      CONSOLE_HOST: 0.0.0.0
+      CONSOLE_PORT: "4173"
+      CONSOLE_API_URL: http://api:3000
+      CONSOLE_PUBLIC_ORIGIN: http://127.0.0.1:4173
+      CONSOLE_ALLOW_INSECURE_COOKIES: "true"
+    ports: ["127.0.0.1:4173:4173"]
+    depends_on:
+      api: {condition: service_started}
   bot-runtime:
     <<: *app
     command: ["node", "apps/bot-runtime/dist/main.js"]

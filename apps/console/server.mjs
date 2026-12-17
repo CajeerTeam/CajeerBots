@@ -1,0 +1,215 @@
+import { createServer } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const ASSETS = resolve(ROOT, 'dist');
+const MAX_BODY_BYTES = 8192;
+const MAX_UPSTREAM_BYTES = 262144;
+const ACCESS_COOKIE = 'cajeer_console_access';
+const REFRESH_COOKIE = 'cajeer_console_refresh';
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml' };
+
+function settings(env) {
+  const publicOrigin = new URL(env.CONSOLE_PUBLIC_ORIGIN ?? '');
+  if (!['http:', 'https:'].includes(publicOrigin.protocol) || publicOrigin.pathname !== '/' || publicOrigin.search || publicOrigin.hash || publicOrigin.username || publicOrigin.password) {
+    throw new Error('CONSOLE_PUBLIC_ORIGIN must be an origin without path or credentials');
+  }
+  const insecure = publicOrigin.protocol === 'http:';
+  if (insecure && !(env.CONSOLE_ALLOW_INSECURE_COOKIES === 'true' && ['localhost', '127.0.0.1', '[::1]'].includes(publicOrigin.hostname))) {
+    throw new Error('Console cookies require HTTPS; only loopback development may opt in to HTTP');
+  }
+  const api = new URL(env.CONSOLE_API_URL ?? 'http://127.0.0.1:3000');
+  if (!['http:', 'https:'].includes(api.protocol) || api.pathname !== '/' || api.search || api.username || api.password) throw new Error('Invalid CONSOLE_API_URL');
+  return { origin: publicOrigin.origin, api: api.origin, secure: !insecure };
+}
+
+function cookies(req) {
+  const result = Object.create(null);
+  for (const piece of String(req.headers.cookie ?? '').split(';')) {
+    const pos = piece.indexOf('=');
+    if (pos < 1) continue;
+    try { result[piece.slice(0, pos).trim()] = decodeURIComponent(piece.slice(pos + 1).trim()); } catch { /* malformed cookie ignored */ }
+  }
+  return result;
+}
+function cookie(name, value, secure, maxAge) {
+  return `${name}=${encodeURIComponent(value)}; Path=/console/; HttpOnly; SameSite=Strict; ${secure ? 'Secure; ' : ''}Max-Age=${maxAge}`;
+}
+function cookieAge(date, fallback) {
+  const timestamp = Date.parse(date ?? '');
+  return Number.isFinite(timestamp) ? Math.max(0, Math.min(fallback, Math.ceil((timestamp - Date.now()) / 1000))) : fallback;
+}
+function csrfFor(refresh) { return createHmac('sha256', refresh).update('cajeerbots-console:csrf:v1').digest('base64url'); }
+function csrfOk(request, jar) {
+  const supplied = request.headers['x-csrf-token'];
+  if (typeof supplied !== 'string' || !jar[REFRESH_COOKIE] || supplied.length > 200) return false;
+  const actual = Buffer.from(supplied);
+  const expected = Buffer.from(csrfFor(jar[REFRESH_COOKIE]));
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+function attachSession(response, payload, secure) {
+  response.setHeader('Set-Cookie', [
+    cookie(ACCESS_COOKIE, payload.accessToken, secure, cookieAge(payload.accessTokenExpiresAt, 3600)),
+    cookie(REFRESH_COOKIE, payload.refreshToken, secure, cookieAge(payload.refreshTokenExpiresAt, 60 * 60 * 24 * 30)),
+  ]);
+}
+function clearSession(response, secure) {
+  response.setHeader('Set-Cookie', [cookie(ACCESS_COOKIE, '', secure, 0), cookie(REFRESH_COOKIE, '', secure, 0)]);
+}
+function send(response, status, data, extra = {}) {
+  const body = JSON.stringify(data);
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
+  response.end(body);
+}
+function fail(response, code, message) { send(response, code, { error: message }); }
+async function readJson(request) {
+  if (!String(request.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+    const error = new Error('Content-Type must be application/json'); error.status = 415; throw error;
+  }
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk.toString('utf8');
+    if (Buffer.byteLength(body) > MAX_BODY_BYTES) { const error = new Error('Request too large'); error.status = 413; throw error; }
+  }
+  try { return JSON.parse(body); } catch { const error = new Error('Invalid JSON'); error.status = 400; throw error; }
+}
+async function requestApi(api, route, method = 'GET', body, token) {
+  const url = new URL(route, api);
+  const response = await fetch(url, {
+    method, redirect: 'manual', signal: AbortSignal.timeout(8000),
+    headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if ([301, 302, 303, 307, 308].includes(response.status)) throw new Error('Upstream redirects are forbidden');
+  const length = Number(response.headers.get('content-length'));
+  if (length > MAX_UPSTREAM_BYTES) throw new Error('Upstream response too large');
+  let size = 0; const chunks = [];
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > MAX_UPSTREAM_BYTES) { throw new Error('Upstream response too large'); }
+    chunks.push(Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new Error('Invalid upstream JSON'); }
+  return { status: response.status, data };
+}
+async function authenticated(config, response, jar, path) {
+  if (!jar[REFRESH_COOKIE]) return null;
+  if (jar[ACCESS_COOKIE]) {
+    const result = await requestApi(config.api, path, 'GET', undefined, jar[ACCESS_COOKIE]);
+    if (result.status !== 401) return { ...result, csrfToken: csrfFor(jar[REFRESH_COOKIE]) };
+  }
+  const rotated = await requestApi(config.api, '/api/auth/refresh', 'POST', { refreshToken: jar[REFRESH_COOKIE] });
+  if (![200, 201].includes(rotated.status) || !rotated.data?.accessToken || !rotated.data?.refreshToken) {
+    clearSession(response, config.secure);
+    return null;
+  }
+  attachSession(response, rotated.data, config.secure);
+  const result = await requestApi(config.api, path, 'GET', undefined, rotated.data.accessToken);
+  return { ...result, csrfToken: csrfFor(rotated.data.refreshToken) };
+}
+function permittedDataRoute(path) {
+  if (path === '/communities') return '/api/communities';
+  if (path === '/health') return '/api/health';
+  if (path === '/sessions') return '/api/auth/sessions';
+  if (path === '/system') return '/api/system/report';
+  const match = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-accounts$/.exec(path);
+  return match ? `/api/communities/${match[1]}/bot-accounts` : null;
+}
+const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/sessions', '/console/profile']);
+const allowedAssets = new Set(['/console/app.js', '/console/styles.css']);
+async function serveStatic(response, pathname) {
+  const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
+  if (!asset) return fail(response, 404, 'Not found');
+  const path = resolve(ASSETS, asset);
+  try {
+    const info = await stat(path);
+    if (!info.isFile() || info.size > 2 * 1024 * 1024) return fail(response, 404, 'Not found');
+    const bytes = await readFile(path);
+    const suffix = asset.slice(asset.lastIndexOf('.'));
+    response.writeHead(200, { 'content-type': TYPES[suffix] ?? 'application/octet-stream', 'cache-control': asset === 'index.html' ? 'no-store' : 'no-cache', 'content-length': bytes.length });
+    response.end(bytes);
+  } catch { fail(response, 404, 'Console assets missing: run pnpm --filter @cajeerbots/console build'); }
+}
+export function createConsoleHandler(env = process.env) {
+  const config = settings(env);
+  return async (request, response) => {
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Frame-Options', 'DENY');
+    response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    let url;
+    try { url = new URL(request.url, config.origin); } catch { return fail(response, 400, 'Bad URL'); }
+    if (request.url?.startsWith('//') || url.origin !== config.origin) return fail(response, 400, 'Invalid request URL');
+    const pathname = url.pathname;
+    if (pathname === '/') { response.writeHead(302, { location: '/console/', 'cache-control': 'no-store' }); response.end(); return; }
+    if (!pathname.startsWith('/console/')) return fail(response, 404, 'Not found');
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') return fail(response, 405, 'Method not allowed');
+    if (!pathname.startsWith('/console/api/')) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return fail(response, 405, 'Method not allowed');
+      return serveStatic(response, pathname);
+    }
+    if (request.method === 'HEAD') return fail(response, 405, 'Method not allowed');
+    const jar = cookies(request);
+    try {
+      if (request.method === 'POST') {
+        if (request.headers.origin !== config.origin || request.headers['sec-fetch-site'] === 'cross-site') return fail(response, 403, 'Origin denied');
+      }
+      if (pathname === '/console/api/session/login' && request.method === 'POST') {
+        const body = await readJson(request);
+        if (!body || typeof body !== 'object' || !/^\S+@\S+\.\S+$/.test(body.email ?? '') || typeof body.password !== 'string' || body.password.length > 512 || body.password.length === 0 || !['code','recoveryCode'].every(key => body[key] === undefined || (typeof body[key] === 'string' && body[key].length <= 32))) return fail(response, 400, 'Invalid credentials format');
+        const result = await requestApi(config.api, '/api/auth/login', 'POST', { email: body.email, password: body.password, ...(body.code ? { code: body.code } : {}), ...(body.recoveryCode ? { recoveryCode: body.recoveryCode } : {}) });
+        if (result.status !== 200 && result.status !== 201) return fail(response, result.status === 401 ? 401 : 400, result.status === 401 ? 'Incorrect credentials or second factor' : 'Login failed');
+        if (!result.data?.accessToken || !result.data?.refreshToken || !result.data?.account) throw new Error('Incomplete authentication response');
+        attachSession(response, result.data, config.secure);
+        return send(response, 200, { account: result.data.account, csrfToken: csrfFor(result.data.refreshToken) });
+      }
+      if (pathname === '/console/api/session/logout' && request.method === 'POST') {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        let revoked = false;
+        try {
+          const result = await requestApi(config.api, '/api/auth/logout', 'POST', { refreshToken: jar[REFRESH_COOKIE] });
+          revoked = [200, 201, 204].includes(result.status);
+        } catch { /* revoke failure: local cookies are cleared, but report remote uncertainty */ }
+        clearSession(response, config.secure);
+        if (!revoked) return fail(response, 502, 'Session cookie cleared; server-side revocation could not be confirmed');
+        response.writeHead(204, { 'cache-control': 'no-store' }); response.end(); return;
+      }
+      if (pathname === '/console/api/session' && request.method === 'GET') {
+        const result = await authenticated(config, response, jar, '/api/auth/me');
+        if (!result) return fail(response, 401, 'Not authenticated');
+        if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
+        return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
+      }
+      if (request.method === 'GET' && pathname.startsWith('/console/api/data/')) {
+        const route = permittedDataRoute(pathname.slice('/console/api/data'.length));
+        if (!route || url.search) return fail(response, 404, 'Not found');
+        const result = await authenticated(config, response, jar, route);
+        if (!result) return fail(response, 401, 'Not authenticated');
+        if (result.status >= 400) return send(response, result.status, result.data);
+        return send(response, result.status, result.data);
+      }
+      return fail(response, 404, 'Not found');
+    } catch (error) {
+      if (error?.status) return fail(response, error.status, error.message);
+      // Do not leak credentials, internal URLs, upstream responses, or stack traces to clients.
+      console.error('[console] request failed:', error instanceof Error ? error.name : 'unknown');
+      return fail(response, 502, 'Backend temporarily unavailable');
+    }
+  };
+}
+export function startConsole(env = process.env) {
+  const server = createServer(createConsoleHandler(env));
+  server.requestTimeout = 15000;
+  server.headersTimeout = 10000;
+  server.listen(Number(env.CONSOLE_PORT ?? '4173'), env.CONSOLE_HOST ?? '127.0.0.1');
+  const shutdown = () => server.close(() => process.exit(0));
+  process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
+  return server;
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startConsole();
