@@ -7,7 +7,7 @@ import { AuthService } from './auth.service.js';
 
 // Executes against the same PostgreSQL 17 database as the normal CI integration suite.
 // This verifies persisted account state, session revocation and audit atomicity.
-describe('1.0.13 Users & Permissions: administrative account acceptance', () => {
+describe('1.0.14 Users & Permissions: administrative account acceptance', () => {
   const prisma = new PrismaService();
   const auth = new AuthService(prisma);
   const unique = randomUUID().replaceAll('-', '');

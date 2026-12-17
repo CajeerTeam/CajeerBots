@@ -23,7 +23,7 @@
 /* Settings & Operations 1.0.12: accessible JSON and secret editors. */
 .operations-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:12px 0;align-items:end}.operations-form>.form-error,.operations-form>.btn{grid-column:1/-1}.operations-form>.btn{justify-self:start}.operations-form input,.operations-form textarea{width:100%;min-width:0;background:#0d1728;color:#eaf0fb;border:1px solid #3b5068;border-radius:9px;padding:12px}.operations-form textarea{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.operations-form .detail{grid-column:1/-1}@media(max-width:680px){.operations-form{grid-template-columns:1fr}}
 
-/* 1.0.13 Console Experience: responsive search, status summaries, pagination and focus. */
+/* 1.0.14 Console Experience: responsive search, status summaries, pagination and focus. */
 .skip-link{position:fixed;top:-100px;left:16px;z-index:100;padding:12px 18px;border-radius:8px;background:#dbeafe;color:#0b1120;font-weight:700}
 .skip-link:focus{top:12px}
 .page-heading p{max-width:76ch}

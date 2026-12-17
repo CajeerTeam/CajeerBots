@@ -39,7 +39,7 @@ test('Console Core: login, refresh rotation, RBAC proxy, sessions, CSRF, logout 
     if (req.url==='/api/communities/com-1/bot-accounts') return send(200,[{id:'bot-1',provider:'telegram',isActive:true}]);
     if (req.url==='/api/auth/sessions') return send(200,[{id:'ses-1',accountId:'admin-1',expiresAt:new Date(Date.now()+86400e3).toISOString()}]);
     if (req.url==='/api/health') return send(200,{status:'ok',checks:{database:{status:'ok'}}});
-    if (req.url==='/api/system/report') return send(200,{version:'1.0.13'});
+    if (req.url==='/api/system/report') return send(200,{version:'1.0.14'});
     return send(404,{message:'not found'});
   });
   const apiUrl=await listen(upstream); t.after(()=>close(upstream));
@@ -67,7 +67,7 @@ test('Console Core: login, refresh rotation, RBAC proxy, sessions, CSRF, logout 
   res=await request('/console/api/session/logout',{method:'POST',headers:{origin,cookie:cookieHeader(jar),'x-csrf-token':login.csrfToken,'content-type':'application/json'},body:'{}'});assert.equal(res.status,403);
   res=await request('/console/api/session/logout',{method:'POST',headers:{origin,cookie:cookieHeader(jar),'x-csrf-token':current.csrfToken,'content-type':'application/json'},body:'{}'});assert.equal(res.status,204); assert(res.headers.getSetCookie().every(x=>x.includes('Max-Age=0')));
   assert(upstreamRequests.some(x=>x.path==='/api/auth/logout'&&x.body.refreshToken==='refresh-2'));
-  assert(upstreamRequests.filter(x=>x.path.startsWith('/api/secrets')).every(x=>x.path === '/api/secrets' && x.method === 'GET')); // metadata-only read is permitted in 1.0.13
+  assert(upstreamRequests.filter(x=>x.path.startsWith('/api/secrets')).every(x=>x.path === '/api/secrets' && x.method === 'GET')); // metadata-only read is permitted in 1.0.14
 });
 
 test('Production config rejects insecure public origins and arbitrary URLs',()=>{

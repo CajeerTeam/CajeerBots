@@ -1,3 +1,10 @@
+## [1.0.14] — Management Console Acceptance
+
+- Real Chromium end-to-end Console login, navigation, XSS-safe rendering, CSRF and logout acceptance test.
+- Isolated production Compose acceptance of real API and PostgreSQL community writes through Console, audit, secure cookies and session revocation.
+- Acceptance gates enforce clean-install and 1.0.13 → 1.0.14 Console checks before signed publication; CI runs the browser tests.
+- Updated release rehearsal, immutable 1.0.13 baseline and maintenance migration without overwriting operator schedules.
+
 ## [1.0.13] — Console Experience (2026-12-18)
 
 - Management Console Dashboard displays live API health, installed version, observability incidents and selected community bot status, with real runtime heartbeat indicators and explicit missing-permission states.

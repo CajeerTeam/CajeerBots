@@ -1,3 +1,5 @@
+> 1.0.14 Management Console Acceptance: source patch implemented; full production evidence requires CI, Chromium, PostgreSQL and Docker rehearsal.
+
 # CajeerBots Roadmap
 
 Текущая версия исходников: `1.0.13` — **Console Experience** (стадия проверки, production release требует полного CI и rehearsal).

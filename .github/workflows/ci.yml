@@ -78,6 +78,10 @@ jobs:
       - run: pnpm test:users-permissions
       - run: pnpm test:settings-operations
       - run: pnpm test:console-experience
+      - name: Browser + HTTP Management Console acceptance
+        run: |
+          command -v google-chrome || command -v chromium || command -v chromium-browser
+          pnpm test:management-console-acceptance
       - run: pnpm test:production-ga
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
