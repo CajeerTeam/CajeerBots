@@ -1,3 +1,13 @@
+## [1.0.5] - 2026-12-17
+
+### CI/CD & Release Automation
+
+- Release artifacts are built, rehearsed and signed from one immutable commit and exact Docker image ID.
+- GitHub publication verifies the Ed25519 signature, image, evidence and remote asset bytes before making a draft public; interrupted drafts are safely resumable.
+- Runtime image publication reuses the tested tarball, validates the registry tag and verifies the pulled image after push.
+- Production upgrade rehearsal now covers 1.0.4 to 1.0.5 with backup, restore, maintenance job migration and post-upgrade writes.
+- Release workflows and publish paths are version-consistent, with explicit immutable previous-source references.
+
 ## 1.0.4 — Runtime Reliability
 
 - Bot Runtime reconciles enabled accounts and credential rotations without restarting unrelated adapters; failed polling clients reconnect with bounded exponential delay, and webhook routes use the live account set.

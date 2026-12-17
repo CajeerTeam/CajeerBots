@@ -51,8 +51,8 @@ on:
       baseline_ref:
         description: Exact RC6 commit SHA
         required: true
-      previous_103_sha:
-        description: 'Exact 1.0.3 source commit SHA for upgrade rehearsal'
+      previous_104_sha:
+        description: 'Exact immutable 1.0.4 source commit SHA for upgrade rehearsal'
         required: true
       events:
         description: Events per phase
@@ -61,6 +61,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: cajeer-release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   dependency-audit:
     runs-on: ubuntu-24.04
@@ -121,7 +124,7 @@ jobs:
           retention-days: 14
   container-audit:
     if: >-
-      ${{ github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.event.head_commit.message == 'release: CajeerBots 1.0.4') }}
+      ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -129,14 +132,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Build candidate runtime image
-        run: docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -f docker/api.Dockerfile -t cajeerbots:1.0.4 .
+        run: docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -f docker/api.Dockerfile -t cajeerbots:review .
       - name: Verify shell-free runtime inventory
-        run: docker run --rm --network none --entrypoint node cajeerbots:1.0.4 scripts/runtime-image-preflight.mjs
+        run: docker run --rm --network none --entrypoint node cajeerbots:review scripts/runtime-image-preflight.mjs
       - name: Scan candidate image
         id: candidate-scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: cajeerbots:1.0.4
+          image-ref: cajeerbots:review
           format: json
           output: ${{ runner.temp }}/container-audit.json
           severity: HIGH,CRITICAL
@@ -156,7 +159,7 @@ jobs:
           retention-days: 14
   verified-release:
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'release: CajeerBots 1.0.4') }}
+      ${{ github.event_name == 'workflow_dispatch' }}
     needs: dependency-audit
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -189,6 +192,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+      - name: Derive version from committed release source
+        id: release-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(node -p "require('./package.json').version")" = "$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - name: Validate release signing key pair
         env:
           RELEASE_PRIVATE_KEY: ${{ secrets.RELEASE_ED25519_PRIVATE_KEY }}
@@ -202,7 +214,7 @@ jobs:
       - name: Frozen dependencies, build and tests
         run: |
           set -euo pipefail
-          test "$(cat VERSION)" = 1.0.4
+          test "$(cat VERSION)" = "${{ steps.release-version.outputs.value }}"
           test -f pnpm-lock.yaml
           pnpm install --frozen-lockfile
           pnpm prisma:validate
@@ -220,6 +232,7 @@ jobs:
           pnpm test:core-acceptance
           pnpm test:security-hardening
           pnpm test:runtime-reliability
+          pnpm test:release-automation
           node --test scripts/rc3-security.test.mjs
           pnpm test:e2e
           pnpm -r list --prod --depth Infinity --json > "$RUNNER_TEMP/dependencies.json"
@@ -238,13 +251,13 @@ jobs:
           test "$(cat .tmp/rc6/VERSION)" = 1.0.0-rc.6
           test -f .tmp/rc6/pnpm-lock.yaml
           docker build -f .tmp/rc6/docker/api.Dockerfile -t cajeerbots:rehearsal-rc6 .tmp/rc6
-          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -f docker/api.Dockerfile -t cajeerbots:1.0.4 .
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -f docker/api.Dockerfile -t cajeerbots:${{ steps.release-version.outputs.value }} .
       - name: Verify shell-free runtime inventory
-        run: docker run --rm --network none --entrypoint node cajeerbots:1.0.4 scripts/runtime-image-preflight.mjs
+        run: docker run --rm --network none --entrypoint node cajeerbots:${{ steps.release-version.outputs.value }} scripts/runtime-image-preflight.mjs
       - name: Preflight rehearsal workload in both immutable images
         run: |
           set -euo pipefail
-          for image in cajeerbots:rehearsal-rc6 cajeerbots:1.0.4; do
+          for image in cajeerbots:rehearsal-rc6 cajeerbots:${{ steps.release-version.outputs.value }}; do
             docker run --rm --network none --entrypoint node \
               --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/rehearsal-workload.mjs,dst=/app/scripts/rehearsal-workload.mjs,readonly" \
               --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/rehearsal-load.mjs,dst=/app/scripts/rehearsal-load.mjs,readonly" \
@@ -272,30 +285,30 @@ jobs:
           jq -e '.commit == "40550b595866099d4390a26a00b5d60650da439f"' "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.manifest.json"
           docker load --input "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.image.tar.gz"
           test "$(docker image inspect --format '{{.Id}}' cajeerbots:1.0.0)" = sha256:442e91aa9fe026983fce4e024f0152300c828bc0e22cfbf30599efe0dcd91618
-      - name: Check out exact 1.0.3 source baseline
+      - name: Check out exact 1.0.4 source baseline
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.previous_103_sha || vars.CAJEER_PREVIOUS_103_SHA }}
-          path: .tmp/stable-103
+          ref: ${{ inputs.previous_104_sha || vars.CAJEER_PREVIOUS_104_SHA }}
+          path: .tmp/stable-104
           persist-credentials: false
-      - name: Build 1.0.3 acceptance baseline
+      - name: Build 1.0.4 acceptance baseline
         env:
-          PREVIOUS_SHA: ${{ inputs.previous_103_sha || vars.CAJEER_PREVIOUS_103_SHA }}
+          PREVIOUS_SHA: ${{ inputs.previous_104_sha || vars.CAJEER_PREVIOUS_104_SHA }}
         run: |
           set -euo pipefail
           [[ "$PREVIOUS_SHA" =~ ^[a-f0-9]{40}$ ]]
-          test "$(git -C .tmp/stable-103 rev-parse HEAD)" = "$PREVIOUS_SHA"
-          test "$(cat .tmp/stable-103/VERSION)" = 1.0.3
-          test -s .tmp/stable-103/pnpm-lock.yaml
-          docker build --label org.opencontainers.image.revision="$PREVIOUS_SHA" -f .tmp/stable-103/docker/api.Dockerfile -t cajeerbots:acceptance-103 .tmp/stable-103
+          test "$(git -C .tmp/stable-104 rev-parse HEAD)" = "$PREVIOUS_SHA"
+          test "$(cat .tmp/stable-104/VERSION)" = 1.0.4
+          test -s .tmp/stable-104/pnpm-lock.yaml
+          docker build --label org.opencontainers.image.revision="$PREVIOUS_SHA" -f .tmp/stable-104/docker/api.Dockerfile -t cajeerbots:acceptance-104 .tmp/stable-104
       - name: Full production rehearsal
         id: rehearsal
         env:
           CAJEER_REHEARSAL_ISOLATED: '1'
-          CAJEER_PREVIOUS_SOURCE_COMMIT: ${{ inputs.previous_103_sha || vars.CAJEER_PREVIOUS_103_SHA }}
+          CAJEER_PREVIOUS_SOURCE_COMMIT: ${{ inputs.previous_104_sha || vars.CAJEER_PREVIOUS_104_SHA }}
           REHEARSAL_EVENTS: ${{ inputs.events || '1000' }}
           REHEARSAL_MIN_RPS: '10'
-        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:1.0.4 "$RUNNER_TEMP/rehearsal.json" "$REHEARSAL_EVENTS" 16 cajeerbots:1.0.0 cajeerbots:acceptance-103
+        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:${{ steps.release-version.outputs.value }} "$RUNNER_TEMP/rehearsal.json" "$REHEARSAL_EVENTS" 16 cajeerbots:1.0.0 cajeerbots:acceptance-104
       - name: Save production rehearsal report
         if: ${{ always() && (steps.rehearsal.outcome == 'success' || steps.rehearsal.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
@@ -307,14 +320,14 @@ jobs:
       - name: Generate CycloneDX inventory from installed dependencies and tested image
         run: |
           set -euo pipefail
-          docker run --rm --entrypoint node cajeerbots:1.0.4 scripts/runtime-os-inventory.mjs > "$RUNNER_TEMP/dpkg.tsv"
-          node_version=$(docker run --rm --entrypoint node cajeerbots:1.0.4 --version)
+          docker run --rm --entrypoint node cajeerbots:${{ steps.release-version.outputs.value }} scripts/runtime-os-inventory.mjs > "$RUNNER_TEMP/dpkg.tsv"
+          node_version=$(docker run --rm --entrypoint node cajeerbots:${{ steps.release-version.outputs.value }} --version)
           node scripts/release-sbom.mjs "$RUNNER_TEMP/dependencies.json" "$RUNNER_TEMP/dpkg.tsv" "$node_version" "$RUNNER_TEMP/sbom.cdx.json"
       - name: Scan exact runtime image (OS and libraries)
         id: release-scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: cajeerbots:1.0.4
+          image-ref: cajeerbots:${{ steps.release-version.outputs.value }}
           format: json
           output: ${{ runner.temp }}/container-audit.json
           severity: HIGH,CRITICAL
@@ -335,7 +348,7 @@ jobs:
       - name: Export exact tested runtime image
         run: |
           set -euo pipefail
-          docker save cajeerbots:1.0.4 | gzip -n > "$RUNNER_TEMP/image.tar.gz"
+          docker save cajeerbots:${{ steps.release-version.outputs.value }} | gzip -n > "$RUNNER_TEMP/image.tar.gz"
       - name: Sign and verify release artifacts
         env:
           RELEASE_PRIVATE_KEY: ${{ secrets.RELEASE_ED25519_PRIVATE_KEY }}
@@ -354,69 +367,76 @@ jobs:
           printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$pub"
           unset RELEASE_PRIVATE_KEY RELEASE_PUBLIC_KEY
           RELEASE_SIGNING_KEY_FILE="$key" RELEASE_IMAGE_FILE="$RUNNER_TEMP/image.tar.gz" RELEASE_SBOM_FILE="$RUNNER_TEMP/sbom.cdx.json" RELEASE_AUDIT_FILE="$RUNNER_TEMP/audit.json" RELEASE_REHEARSAL_FILE="$RUNNER_TEMP/rehearsal.json" RELEASE_CONTAINER_AUDIT_FILE="$RUNNER_TEMP/container-audit.json" pnpm release:dist
-          pnpm release:verify dist-release/cajeerbots-1.0.4 1.0.4 "$pub"
-          openssl pkey -pubin -in "$pub" -pubout > dist-release/cajeerbots-1.0.4/release-public.pem
+          pnpm release:verify dist-release/cajeerbots-${{ steps.release-version.outputs.value }} ${{ steps.release-version.outputs.value }} "$pub"
+          openssl pkey -pubin -in "$pub" -pubout > dist-release/cajeerbots-${{ steps.release-version.outputs.value }}/release-public.pem
       - uses: actions/upload-artifact@v4
         with:
-          name: cajeerbots-1.0.4-verified
-          path: dist-release/cajeerbots-1.0.4/
+          name: cajeerbots-verified
+          path: dist-release/cajeerbots-*/
           if-no-files-found: error
 
   publish:
-    if: ${{ github.repository == 'CajeerTeam/CajeerBots' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'CajeerTeam/CajeerBots' && github.ref == 'refs/heads/main' }}
     needs: verified-release
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
+    environment: release
     permissions:
       contents: write
+      packages: write
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      GH_REPO: CajeerTeam/CajeerBots
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: cajeerbots-1.0.4-verified
+          name: cajeerbots-verified
           path: ${{ runner.temp }}/verified
-      - name: Verify exact signed release and publish v1.0.4
+      - name: Verify trusted Ed25519 public key and signed source
+        env:
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_ED25519_PUBLIC_KEY }}
+        shell: bash
         run: |
           set -euo pipefail
-          dir="$RUNNER_TEMP/verified"
-          tag=v1.0.4
-          cat > "$RUNNER_TEMP/trusted-release-public.pem" <<'KEY'
-          -----BEGIN PUBLIC KEY-----
-          MCowBQYDK2VwAyEAxpjDoo3A++d9VAT6EgRdPDIF8kPsqGIhdmIZ4IpJCsI=
-          -----END PUBLIC KEY-----
-          KEY
-          cmp "$dir/release-public.pem" "$RUNNER_TEMP/trusted-release-public.pem"
-          node scripts/release-verify.mjs "$dir" 1.0.4 "$RUNNER_TEMP/trusted-release-public.pem"
-          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' "$dir/cajeerbots-1.0.4.manifest.json"
-          (cd "$dir" && sha256sum -c SHA256SUMS)
-          files=("$dir"/*)
-          test "${#files[@]}" = 10
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/release-tags"
-          if grep -Fxq "$tag" "$RUNNER_TEMP/release-tags"; then echo "Release already exists"; exit 1; fi
-          gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name' > "$RUNNER_TEMP/git-tags"
-          if grep -Fxq "$tag" "$RUNNER_TEMP/git-tags"; then echo "Tag already exists"; exit 1; fi
-          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "CajeerBots 1.0.4 — Stable Release" --notes "Runtime Reliability: per-account bot reconnect, durable queue crash recovery, provider rate-limit handling, verified RC6, 1.0.0 and exact-source 1.0.3 upgrade/restore, signed production image and evidence. All mandatory gates passed. Source: $GITHUB_SHA. Validation: https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" "${files[@]}"
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "v1.0.4")' > "$RUNNER_TEMP/draft.json"
-          jq -e --arg sha "$GITHUB_SHA" '.draft == true and .prerelease == false and .target_commitish == $sha and (.assets|length) == 10' "$RUNNER_TEMP/draft.json"
-          for file in "${files[@]}"; do
-            name=$(basename "$file")
-            asset=$(jq -ce --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded")' "$RUNNER_TEMP/draft.json")
-            test "$(jq -r .size <<< "$asset")" = "$(stat -c %s "$file")"
-            digest=$(jq -r '.digest // ""' <<< "$asset")
-            if test -n "$digest"; then
-              test "$digest" = "sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
-            else
-              gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$(jq -r .id <<< "$asset")" > "$RUNNER_TEMP/asset-check"
-              cmp "$file" "$RUNNER_TEMP/asset-check"
-              rm "$RUNNER_TEMP/asset-check"
-            fi
-          done
-          gh release edit "$tag" --draft=false --latest
-          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
-          gh api "repos/$GH_REPO/releases/tags/$tag" --jq '{html_url,tag_name,draft,prerelease,assets: [.assets[].name]}'
+          umask 077
+          test -n "$RELEASE_PUBLIC_KEY"
+          printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/trusted-release-public.pem"
+          version=$(cat VERSION)
+          node scripts/release-verify.mjs "$RUNNER_TEMP/verified" "$version" "$RUNNER_TEMP/trusted-release-public.pem"
+          jq -e --arg sha "$GITHUB_SHA" --arg version "$version" '.commit == $sha and .version == $version' "$RUNNER_TEMP/verified/cajeerbots-$version.manifest.json"
+      - name: Authenticate to GHCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish exactly the verified runtime image
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/publish-runtime-image.mjs "$RUNNER_TEMP/verified" "$RUNNER_TEMP/trusted-release-public.pem" | tee "$RUNNER_TEMP/registry-image.json"
+          jq -e '.imageId | startswith("sha256:")' "$RUNNER_TEMP/registry-image.json"
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          image=$(jq -r '.digest' "$RUNNER_TEMP/registry-image.json")
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          # CajeerBots $version — Stable Release
+
+          CI/CD and Release Automation: signed and independently verified source bundle, exact tested runtime image, dependency and container audit, full production rehearsal, and direct 1.0.4 to $version upgrade/restore.
+
+          Verified source: $GITHUB_SHA
+          Production runtime image: \`$image\`
+          Validation: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Verify the Ed25519 signature with the independently trusted release public key before installation.
+          EOF
+      - name: Publish (or safely resume) exact verified GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/publish-verified.mjs "$RUNNER_TEMP/verified" "$RUNNER_TEMP/trusted-release-public.pem" "$RUNNER_TEMP/release-notes.md"

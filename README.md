@@ -1,6 +1,6 @@
-# CajeerBots — 1.0.4
+# CajeerBots — 1.0.5
 
-Русскоязычная self-hosted платформа TypeScript для Telegram, VK и Discord. Runtime Reliability / Limited Production: подписанный выпуск, строгий release gate, ограниченный pilot с лимитами PostgreSQL, проверкой состояния и безопасной остановкой. Функции RC сохраняются. Публикация и pilot разрешены после полного CI и rehearsal. См. [ROADMAP](ROADMAP.md) и [отчёт проверки](RELEASE_VALIDATION_1.0.4.md).
+Русскоязычная self-hosted платформа TypeScript для Telegram, VK и Discord. CI/CD & Release Automation / Limited Production: подписанный выпуск, строгий release gate, ограниченный pilot с лимитами PostgreSQL, проверкой состояния и безопасной остановкой. Функции RC сохраняются. Публикация и pilot разрешены после полного CI и rehearsal. См. [ROADMAP](ROADMAP.md) и [отчёт проверки](RELEASE_VALIDATION_1.0.5.md).
 
 ## Обязательный lockfile
 
@@ -23,6 +23,7 @@ pnpm test
 pnpm test:stabilization
 pnpm test:security-hardening
 pnpm test:runtime-reliability
+pnpm test:release-automation
 pnpm test:e2e
 ```
 
@@ -44,11 +45,11 @@ CAJEER_SMOKE_ISOLATED=1 pnpm smoke:runtime
 
 Smoke поднимает отдельные процессы API, bot-runtime и worker на 3300/3301/3302, проверяет CLI и авторизацию, затем завершает сервисы. Не подключайте настоящие bot accounts к тестовой БД.
 
-Production требует отдельного `SECRETS_ENCRYPTION_KEY`. При миграции ранее использовавшегося JWT-ключа см. [порядок переноса и ротации](RELEASE_VALIDATION_1.0.4.md).
+Production требует отдельного `SECRETS_ENCRYPTION_KEY`. При миграции ранее использовавшегося JWT-ключа см. [порядок переноса и ротации](RELEASE_VALIDATION_1.0.5.md).
 
 ## Ограниченный production pilot
 
-Для production используйте подписанные артефакты и `pnpm pilot:deploy` или `pnpm pilot:upgrade`, а не сборку из произвольной рабочей директории. См. [порядок допуска, мониторинга и восстановления](RELEASE_VALIDATION_1.0.4.md).
+Для production используйте подписанные артефакты и `pnpm pilot:deploy` или `pnpm pilot:upgrade`, а не сборку из произвольной рабочей директории. См. [порядок допуска, мониторинга и восстановления](RELEASE_VALIDATION_1.0.5.md).
 
 Остановить pilot можно через `pnpm pilot:pause PROJECT ENV IMAGE`. Возобновление — `pnpm pilot:resume PROJECT ENV BUNDLE PUBLIC_KEY`; команда повторно проверяет подписанный комплект, установленный образ, конфигурацию, лимиты и состояние сервисов. При ошибке writers остаются остановленными.
 
@@ -62,7 +63,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml build
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --wait
 ```
 
-Сервисы используют один образ `cajeerbots:1.0.4`. Сначала запускаются PostgreSQL и Redis, затем `migrate` выполняет `prisma migrate deploy` и идемпотентный seed. После успешной миграции запускается API, затем bot-runtime и worker. API и bot-runtime публикуются только на localhost. Worker health доступен внутри сети Compose.
+Сервисы используют один образ `cajeerbots:1.0.5`. Сначала запускаются PostgreSQL и Redis, затем `migrate` выполняет `prisma migrate deploy` и идемпотентный seed. После успешной миграции запускается API, затем bot-runtime и worker. API и bot-runtime публикуются только на localhost. Worker health доступен внутри сети Compose.
 
 ```bash
 curl --fail http://127.0.0.1:3000/api/health
@@ -75,7 +76,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api
 
 ## Ограничения Stable / Limited Production
 
-- Настройте уникальные webhook credentials, HTTPS и проведите полный прогон Stable перед публикацией. См. [порядок обновления и проверки](RELEASE_VALIDATION_1.0.4.md).
+- Настройте уникальные webhook credentials, HTTPS и проведите полный прогон Stable перед публикацией. См. [порядок обновления и проверки](RELEASE_VALIDATION_1.0.5.md).
 - Полный build, Prisma migrate deploy, E2E и Compose ещё требуют прогона с установленными зависимостями; выпуск не подтверждён как production-ready.
 - Для production поддерживается PostgreSQL, Redis и локальное хранилище как базовый профиль проверки. Альтернативные драйверы и масштабирование не подтверждены этим релизом.
 
@@ -83,4 +84,4 @@ docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api
 
 ## Production rehearsal
 
-`pnpm rehearsal:production BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_103_IMAGE` запускает отдельные Compose-проекты, проверяет фактический upgrade RC6, 1.0.0 и 1.0.3 → 1.0.4, восстановление данных и новые записи после обновления. Требуется `CAJEER_REHEARSAL_ISOLATED=1`. Операции полного backup/restore: `pnpm instance:backup`, `instance:verify`, `instance:restore`, `instance:start`, `instance:upgrade`. См. [руководство](RELEASE_VALIDATION_1.0.4.md).
+`pnpm rehearsal:production BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_103_IMAGE` запускает отдельные Compose-проекты, проверяет фактический upgrade RC6, 1.0.0 и 1.0.3 → 1.0.5, восстановление данных и новые записи после обновления. Требуется `CAJEER_REHEARSAL_ISOLATED=1`. Операции полного backup/restore: `pnpm instance:backup`, `instance:verify`, `instance:restore`, `instance:start`, `instance:upgrade`. См. [руководство](RELEASE_VALIDATION_1.0.5.md).
