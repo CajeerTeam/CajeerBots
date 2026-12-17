@@ -237,6 +237,8 @@ jobs:
           pnpm test:console-core
           pnpm test:bot-management
           pnpm test:community-management
+          pnpm test:users-permissions
+          pnpm test:settings-operations
           pnpm test:production-ga
           node --test scripts/rc3-security.test.mjs
           pnpm test:e2e

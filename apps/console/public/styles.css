@@ -19,3 +19,6 @@
 .scope-editor{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;resize:vertical}
 .scope-multi{min-height:110px}
 @media(max-width:680px){.identity-form{grid-template-columns:1fr}}
+
+/* Settings & Operations 1.0.12: accessible JSON and secret editors. */
+.operations-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:12px 0;align-items:end}.operations-form>.form-error,.operations-form>.btn{grid-column:1/-1}.operations-form>.btn{justify-self:start}.operations-form input,.operations-form textarea{width:100%;min-width:0;background:#0d1728;color:#eaf0fb;border:1px solid #3b5068;border-radius:9px;padding:12px}.operations-form textarea{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.operations-form .detail{grid-column:1/-1}@media(max-width:680px){.operations-form{grid-template-columns:1fr}}

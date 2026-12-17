@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '@cajeerbots/db';
 import { decryptSecret, encryptSecret, type EncryptedSecretPayload, type Principal } from '@cajeerbots/security';
 
@@ -33,7 +33,25 @@ export class SecretsService {
     return { key, value, masked: '••••', version: secret.version };
   }
 
-  async upsert(input: SecretInput, actor: Principal) {
+  // POST creates exactly once: a duplicate key must never rotate a credential.
+  // The unique constraint is enforced by PostgreSQL, including concurrent callers.
+  async create(input: SecretInput, actor: Principal) {
+    const encrypted = this.encrypt(input.value);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const created = await tx.secret.create({ data: { key: input.key, description: input.description, ...encrypted } });
+        await tx.auditLog.create({ data: auditData(actor, 'secret.create', created.id, secretMetadata(input.key, input.reason)) });
+        return secretView(created);
+      });
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && (error as {code?:string}).code === 'P2002') {
+        throw new ConflictException('Секрет уже существует — используйте ротацию');
+      }
+      throw error;
+    }
+  }
+
+  async upsert(input: SecretInput, actor: Principal, allowCreate = true) {
     const encrypted = this.encrypt(input.value);
     // SERIALIZABLE guarantees each previous version is archived exactly once.
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -41,6 +59,7 @@ export class SecretsService {
         return await this.prisma.$transaction(async (tx) => {
           const existing = await tx.secret.findUnique({ where: { key: input.key } });
           if (!existing) {
+            if (!allowCreate) throw new NotFoundException('Secret не найден');
             const created = await tx.secret.create({ data: { key: input.key, description: input.description, ...encrypted } });
             await tx.auditLog.create({ data: auditData(actor, 'secret.create', created.id, secretMetadata(input.key, input.reason)) });
             return secretView(created);
@@ -64,7 +83,7 @@ export class SecretsService {
     throw new Error('Unreachable secret transaction state');
   }
 
-  rotate(key: string, input: Omit<SecretInput, 'key'>, actor: Principal) { return this.upsert({ key, ...input }, actor); }
+  rotate(key: string, input: Omit<SecretInput, 'key'>, actor: Principal) { return this.upsert({ key, ...input }, actor, false); }
 
   async remove(key: string, actor: Principal) {
     return this.prisma.$transaction(async (tx) => {

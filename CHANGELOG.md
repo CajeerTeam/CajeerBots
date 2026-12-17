@@ -1,3 +1,12 @@
+## [1.0.12] — Settings & Operations (2026-12-18)
+
+- В Console добавлены рабочие JSON-редакторы community settings с историей и reason, применение через `PUT /api/communities/:id/settings/:key` и существующий транзакционный аудит.
+- Добавлена ротация и создание зашифрованных secrets без получения существующих значений (без маршрута `/value`), доступна история версий без ciphertext.
+- Добавлены фактические health/diagnostics, observability summary, incidents, probes с запуском, сбор метрик и обезличенный audit log.
+- Все операции проходят через CSRF, Origin, закрытый route allowlist и backend RBAC; настройки не выводятся в сводном списке.
+- Добавлены HTTP regression tests и target upgrade rehearsal 1.0.11 → 1.0.12.
+- Доступные локальные тесты не заменяют реальный production approval.
+
 ## [1.0.11] — Users & Permissions (2026-12-18)
 
 - Console: working management of community users (create, edit, assign/revoke roles), community roles (create and change permissions), admin accounts (create, edit, activate/deactivate), and administrative session revocation.

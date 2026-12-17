@@ -39,13 +39,13 @@ export class SecretsController {
   @Post()
   @RequireScopes(permissions.secretsWrite)
   create(@Body() body: unknown, @CurrentPrincipal() principal: Principal) {
-    return this.secrets.upsert(parseBody(createSecretSchema, body), principal);
+    return this.secrets.create(parseBody(createSecretSchema, body), principal);
   }
 
   @Put(':key')
   @RequireScopes(permissions.secretsWrite)
   update(@Param('key') key: string, @Body() body: unknown, @CurrentPrincipal() principal: Principal) {
-    return this.secrets.upsert({ key: parseParam(secretKeySchema, key), ...parseBody(updateSecretSchema, body) }, principal);
+    return this.secrets.upsert({ key: parseParam(secretKeySchema, key), ...parseBody(updateSecretSchema, body) }, principal, false);
   }
 
   @Post(':key/rotate')

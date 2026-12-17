@@ -1,6 +1,6 @@
 const base = '/console';
 const app = document.querySelector('#app');
-const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', profile: 'Профиль' });
+const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', settings: 'Настройки', secrets: 'Секреты', diagnostics: 'Диагностика', profile: 'Профиль' });
 let session = null;
 let communityId = null;
 let requestCounter = 0;
@@ -100,7 +100,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.11'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.12'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact'));
@@ -115,6 +115,9 @@ function renderShell(route) {
   else if (route === 'roles') renderRoles(content, alive);
   else if (route === 'admins') renderAdmins(content, alive);
   else if (route === 'sessions') renderSessions(content, alive);
+  else if (route === 'settings') renderSettings(content, alive);
+  else if (route === 'secrets') renderSecrets(content, alive);
+  else if (route === 'diagnostics') renderDiagnostics(content, alive);
   else renderProfile(content);
 }
 async function renderOverview(target, alive) {
@@ -468,7 +471,7 @@ init();
 
 
 
-// Users & Permissions (1.0.11): all data and mutations come from the existing
+// Users & Permissions (1.0.12): all data and mutations come from the existing
 // community User/Role APIs and the administrative account API, not local fixtures.
 async function mutateIdentity(path, method, data = {}) {
   const current = await api('session');
@@ -669,4 +672,200 @@ async function renderAdmins(target,alive) {
       row.append(editor);list.append(row);
     }
   }catch(error){if(alive())showError(root,error.message);}
+}
+
+
+// Settings & Operations 1.0.12. All mutations use a CSRF-bound console route;
+// the API's ScopedAuthGuard remains authoritative for tenant and permission checks.
+async function mutateOperations(path, method, data = {}) {
+  const current = await api('session');
+  return api(`operations/${path}`, { method, csrf: current.csrfToken, body: JSON.stringify(data) });
+}
+function operationsTextArea(value, rows = 6) {
+  const input = node('textarea', 'scope-editor'); input.value = value; input.rows = rows;
+  input.spellcheck = false; return input;
+}
+function safeJson(value) {
+  const json = JSON.stringify(value, null, 2);
+  return json === undefined ? 'null' : json;
+}
+async function renderSettings(target, alive) {
+  target.replaceChildren(heading('Настройки сообществ', 'Типизированные JSON-значения, история изменений и сохранение через серверный аудит.'));
+  const root = node('div', 'stack'); target.append(root);
+  try {
+    const select = await chooseCommunity(root, alive, () => renderSettings(target, alive));
+    if (!select || !alive()) return;
+    const c = select.value;
+    const entries = await api(`data/communities/${c}/settings`);
+    if (!alive() || communityId !== c) return;
+    if (!Array.isArray(entries)) throw new Error('Список настроек имеет неправильный формат');
+    const canWrite = permitted('settings:write');
+    if (canWrite) {
+      const add = card('Создать или обновить настройку'); const form = node('form', 'operations-form');
+      const key = fieldInput('', 160, true); key.pattern = '[A-Za-z0-9._:-]{2,160}';
+      const json = operationsTextArea('null'); json.maxLength = 6500; json.required = true;
+      const reason = fieldInput('', 400); const submit = node('button', 'btn primary', 'Сохранить JSON'); submit.type = 'submit';
+      form.append(formRow('Ключ', key), formRow('JSON-значение', json), formRow('Причина изменения', reason));
+      const status = errorMessage(form); form.append(submit); add.append(form); root.append(add);
+      submitAction(form, submit, status, async () => {
+        let value;
+        try { value = JSON.parse(json.value); } catch { throw new Error('Неверный JSON: исправьте синтаксис'); }
+        await mutateOperations(`communities/${c}/settings/${key.value.trim()}`, 'PUT', { value, reason: reason.value });
+        if (alive()) renderSettings(target, alive);
+      });
+    }
+    const list = card(`Параметры (${entries.length})`); root.append(list);
+    if (!entries.length) list.append(node('p', 'muted', 'Параметров пока нет.'));
+    for (const entry of entries) {
+      if (typeof entry.key !== 'string') continue;
+      const row = node('details', 'identity-entry'); row.append(node('summary', '', entry.key));
+      const details = node('div', 'identity-details');
+      const load = button('Загрузить значение и историю', async () => {
+        load.disabled = true;
+        try {
+          const [current, history] = await Promise.all([
+            api(`data/communities/${c}/settings/${entry.key}`),
+            api(`data/communities/${c}/settings/${entry.key}/history`),
+          ]);
+          if (!alive() || communityId !== c) return;
+          details.replaceChildren();
+          const shown = card('Текущее значение');
+          const json = operationsTextArea(safeJson(current.value)); json.maxLength = 6500;
+          if (!canWrite) json.readOnly = true;
+          shown.append(formRow('JSON', json));
+          if (canWrite) {
+            const form = node('form', 'operations-form'); const reason = fieldInput('', 400);
+            const save = node('button', 'btn compact', 'Сохранить изменение'); save.type = 'submit';
+            form.append(formRow('Причина', reason)); const status = errorMessage(form); form.append(save);
+            submitAction(form, save, status, async () => {
+              let value; try { value = JSON.parse(json.value); } catch { throw new Error('Неверный JSON'); }
+              await mutateOperations(`communities/${c}/settings/${entry.key}`, 'PUT', {value, reason:reason.value});
+              if (alive()) renderSettings(target, alive);
+            });
+            shown.append(form);
+          }
+          details.append(shown);
+          const revisions = card('История операций');
+          if (!Array.isArray(history) || !history.length) revisions.append(node('p','muted','Записей нет.'));
+          else for (const record of history) {
+            const line = node('div','list-row');
+            line.append(node('span','',`${formatDate(record.createdAt)} · ${record.actorId ?? '—'}`),node('span','muted',whenEmpty(record.reason,'Без комментария')));
+            revisions.append(line);
+          }
+          details.append(revisions);
+        } catch (error) { details.replaceChildren(); showError(details, error.message); }
+        finally { load.disabled = false; }
+      }, 'btn outline compact');
+      details.append(load); row.append(details); list.append(row);
+    }
+  } catch (error) { if (alive()) showError(root, error.message); }
+}
+async function renderSecrets(target, alive) {
+  target.replaceChildren(heading('Секреты', 'Хранение и ротация credentials. Значения существующих секретов нельзя прочитать через эту панель.'));
+  const root = node('div', 'stack'); target.append(root);
+  if (!permitted('secrets:read') && !permitted('secrets:write')) {
+    showError(root, 'Нет полномочий для просмотра и управления секретами.'); return;
+  }
+  try {
+    const entries = await api('data/secrets'); if (!alive()) return;
+    if (!Array.isArray(entries)) throw new Error('Неверный формат списка секретов');
+    const canWrite = permitted('secrets:write');
+    if (canWrite) {
+      const create = card('Создать секрет'); const form = node('form', 'operations-form');
+      const key = fieldInput('', 160, true); key.pattern = '[A-Za-z0-9._:-]{2,160}';
+      const value = fieldInput('', 4096, true); value.type = 'password'; value.autocomplete = 'new-password';
+      const description = fieldInput('', 500); const reason = fieldInput('', 500);
+      const save = node('button', 'btn primary', 'Сохранить секрет'); save.type = 'submit';
+      form.append(formRow('Ключ',key), formRow('Значение (не отображается после сохранения)',value), formRow('Описание',description), formRow('Причина',reason));
+      const status = errorMessage(form); form.append(save); create.append(form); root.append(create);
+      submitAction(form,save,status,async()=>{
+        if (entries.some(item => item.key === key.value.trim())) throw new Error('Такой секрет уже существует: используйте ротацию');
+        try { await mutateOperations('secrets','POST',{key:key.value.trim(), value:value.value, description:description.value, reason:reason.value}); }
+        finally { value.value = ''; }
+        if (alive()) renderSecrets(target, alive);
+      });
+    }
+    const list = card(`Сохранённые секреты (${entries.length})`); root.append(list);
+    if (!entries.length) list.append(node('p','muted','Секретов нет.'));
+    for (const secret of entries) {
+      const row = node('details','identity-entry'); row.append(node('summary','',`${secret.key} · версия ${secret.version}`));
+      const content = node('div','identity-details');
+      content.append(node('p','muted',whenEmpty(secret.description,'Без описания')),node('p','small-text muted',`Изменён: ${formatDate(secret.updatedAt)}`));
+      if (canWrite) {
+        const form = node('form','operations-form');const value = fieldInput('',4096,true);value.type='password';value.autocomplete='new-password';
+        const reason = fieldInput('',500);const save=node('button','btn compact','Ротировать секрет');save.type='submit';
+        form.append(formRow('Новое значение',value),formRow('Причина ротации',reason));
+        const status=errorMessage(form);form.append(save);
+        submitAction(form,save,status,async()=>{
+          if (!window.confirm(`Заменить секрет ${secret.key}? Предыдущее значение больше не будет использоваться.`)) return;
+          try { await mutateOperations(`secrets/${secret.key}/rotate`,'POST',{value:value.value,reason:reason.value}); }
+          finally { value.value = ''; }
+          if (alive()) renderSecrets(target,alive);
+        });
+        content.append(form);
+      }
+      const history=button('Показать историю версий', async()=>{
+        history.disabled=true;
+        try {
+          const records=await api(`data/secrets/${secret.key}/history`);
+          if(!alive())return;
+          const panel=card('История ротаций');
+          if(!Array.isArray(records)||!records.length)panel.append(node('p','muted','История пуста'));
+          else for(const entry of records)panel.append(node('p','small-text',`Версия ${entry.version} · ${formatDate(entry.createdAt)} · ${whenEmpty(entry.reason,'Без причины')}`));
+          content.append(panel);history.remove();
+        }catch(error){showError(content,error.message);history.disabled=false;}
+      },'btn outline compact');
+      content.append(history);row.append(content);list.append(row);
+    }
+  } catch(error) {if(alive())showError(root,error.message);}
+}
+async function renderDiagnostics(target, alive) {
+  target.replaceChildren(heading('Диагностика', 'Реальные проверки API, PostgreSQL, Redis, очередей и зарегистрированные инциденты.'));
+  const root=node('div','stack');target.append(root);loading(root);
+  const checks=await Promise.allSettled([
+    api('data/health'),api('data/system/diagnostics'),api('data/observability/summary'),
+    api('data/observability/incidents'),api('data/observability/probes'),api('data/audit')
+  ]);
+  if(!alive())return;
+  root.replaceChildren();
+  const names=['API Health','Сервисы','Сводка метрик','Инциденты','Проверки компонентов','Журнал безопасности'];
+  for(let i=0;i<checks.length;i++) {
+    const section=card(names[i]);root.append(section);
+    if(checks[i].status==='rejected') {showError(section,checks[i].reason.message);continue;}
+    const data=checks[i].value;
+    if(i<=2) {
+      if(!data || typeof data!=='object') {showError(section,'Некорректный ответ API');continue;}
+      if(data.status)section.append(chip(data.status,data.status==='ok'));
+      const rows=i===1 ? data.checks : i===0 ? data.checks : null;
+      if(rows && typeof rows==='object')for(const [name,record] of Object.entries(rows)) {
+        const line=node('div','list-row');line.append(node('strong','',name),node('span','muted',`${record?.status??'unknown'} · ${whenEmpty(record?.latencyMs,'—')} мс`));section.append(line);
+      }
+      if(i===2){
+        section.append(node('p','muted',`Активные правила оповещений: ${data.activeAlertRules??'—'}`));
+        if(data.generatedAt)section.append(node('p','small-text muted',`Обновлено: ${formatDate(data.generatedAt)}`));
+      }
+    } else if(Array.isArray(data)) {
+      if(!data.length)section.append(node('p','muted','Нет записей.'));
+      for(const entry of data.slice(0,30)) {
+        const line=node('div','list-row');
+        const title=i===3 ? `${entry.severity} · ${entry.code}` : i===4 ? `${entry.code} · ${entry.type}` : `${entry.action} · ${entry.resource}`;
+        const subtitle=i===3 ? entry.status : i===4 ? entry.status : formatDate(entry.createdAt);
+        line.append(node('span','',title),node('span','muted',whenEmpty(subtitle)));
+        if(i===4 && permitted('observability:write')) line.append(button('Проверить',async()=>{
+          try{await mutateOperations(`observability/probes/${entry.code}/run`,'POST',{});if(alive())renderDiagnostics(target,alive);}
+          catch(error){window.alert(error.message);}
+        },'btn outline compact'));
+        section.append(line);
+      }
+    } else showError(section,'Некорректный ответ API');
+  }
+  if(permitted('observability:write')) {
+    const controls=card('Выполнить проверку состояния');
+    controls.append(node('p','muted','Сбор метрик, проверка доступных probes и оценка alert rules с записью в audit log.'));
+    controls.append(button('Запустить диагностику',async()=>{
+      try{await mutateOperations('observability/collect','POST',{});if(alive())renderDiagnostics(target,alive);}
+      catch(error){window.alert(error.message);}
+    },'btn primary'));
+    root.prepend(controls);
+  }
 }

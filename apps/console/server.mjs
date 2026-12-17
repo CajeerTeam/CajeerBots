@@ -123,6 +123,16 @@ function permittedDataRoute(path) {
   if (path === '/health') return '/api/health';
   if (path === '/sessions') return '/api/auth/sessions';
   if (path === '/admin-accounts') return '/api/auth/admin-accounts';
+  if (path === '/secrets') return '/api/secrets';
+  if (path === '/observability/summary') return '/api/observability/summary';
+  if (path === '/observability/incidents') return '/api/observability/incidents';
+  if (path === '/observability/probes') return '/api/observability/probes';
+  if (path === '/audit') return '/api/audit';
+  if (path === '/system/diagnostics') return '/api/system/diagnostics';
+  const setting = /^\/communities\/([A-Za-z0-9_-]{1,80})\/settings\/([A-Za-z0-9._:-]{2,160})(\/history)?$/.exec(path);
+  if (setting) return `/api/communities/${setting[1]}/settings/${setting[2]}${setting[3] ?? ''}`;
+  const secretHistory = /^\/secrets\/([A-Za-z0-9._:-]{2,160})\/history$/.exec(path);
+  if (secretHistory) return `/api/secrets/${secretHistory[1]}/history`;
   if (path === '/system') return '/api/system/report';
   const match = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-accounts$/.exec(path);
   if (match) return `/api/communities/${match[1]}/bot-accounts`;
@@ -227,7 +237,39 @@ function exactFields(body, fields, required) {
   return body !== null && typeof body === 'object' && !Array.isArray(body) &&
     Object.keys(body).every(key => fields.includes(key)) && required.every(key => Object.hasOwn(body, key));
 }
-const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile']);
+
+// Closed write allowlist: each operation is mapped to a specific existing API endpoint.
+// A setting may be JSON but cannot be used to upload an unbounded payload.
+function permittedOperationsMutation(path, method, body) {
+  const setting = /^\/communities\/([A-Za-z0-9_-]{1,80})\/settings\/([A-Za-z0-9._:-]{2,160})$/.exec(path);
+  if (setting && method === 'PUT' && exactFields(body, ['value', 'reason'], ['value']) &&
+      (body.reason === undefined || stringField(body.reason, 0, 400)) &&
+      body.value !== undefined && serializedJsonFits(body.value, 6500)) {
+    return { route: `/api/communities/${setting[1]}/settings/${setting[2]}`, method, body };
+  }
+  const secret = /^\/secrets(?:\/([A-Za-z0-9._:-]{2,160})\/rotate)?$/.exec(path);
+  if (secret && method === 'POST' && exactFields(body, secret[1] ? ['value','description','reason'] : ['key','value','description','reason'], ['value', ...(secret[1] ? [] : ['key'])]) &&
+      (secret[1] || (typeof body.key === 'string' && /^[a-zA-Z0-9._:-]{2,160}$/.test(body.key))) &&
+      typeof body.value === 'string' && body.value.length >= 1 && body.value.length <= 4096 &&
+      (body.description === undefined || stringField(body.description, 0, 500)) &&
+      (body.reason === undefined || stringField(body.reason, 0, 500))) {
+    return { route: secret[1] ? `/api/secrets/${secret[1]}/rotate` : '/api/secrets', method, body };
+  }
+  if (path === '/observability/collect' && method === 'POST' && exactFields(body, [], [])) {
+    return { route: '/api/observability/collect', method, body: {includeDiagnostics:true, evaluateAlerts:true, runProbes:true} };
+  }
+  const probe = /^\/observability\/probes\/([A-Za-z0-9._-]{1,120})\/run$/.exec(path);
+  if (probe && method === 'POST' && exactFields(body, [], [])) {
+    return { route: `/api/observability/probes/${probe[1]}/run`, method, body: {} };
+  }
+  return null;
+}
+function serializedJsonFits(value, size) {
+  try { const json = JSON.stringify(value); return json !== undefined && Buffer.byteLength(json) <= size; }
+  catch { return false; }
+}
+
+const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile', '/console/settings', '/console/secrets', '/console/diagnostics']);
 const allowedAssets = new Set(['/console/app.js', '/console/styles.css']);
 async function serveStatic(response, pathname) {
   const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
@@ -293,6 +335,18 @@ export function createConsoleHandler(env = process.env) {
         if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
         return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
       }
+      if (pathname.startsWith('/console/api/operations/') && ['POST','PUT'].includes(request.method)) {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const body = await readJson(request);
+        const mutation = permittedOperationsMutation(pathname.slice('/console/api/operations'.length), request.method, body);
+        if (!mutation) return fail(response, 400, 'Invalid operations request');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, mutation.route, mutation.method, mutation.body, auth.accessToken, 20000);
+        return send(response, result.status, result.data);
+      }
       if (pathname.startsWith('/console/api/identity/') && ['POST','PATCH','PUT','DELETE'].includes(request.method)) {
         if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
         if (url.search) return fail(response, 404, 'Not found');
@@ -351,6 +405,33 @@ export function createConsoleHandler(env = process.env) {
         if (/^\/console\/api\/data\/communities\/[A-Za-z0-9_-]{1,80}\/settings$/.test(pathname)) {
           if (!Array.isArray(result.data)) throw new Error('Invalid settings response');
           return send(response, result.status, result.data.map(item => ({ key: item.key })));
+        }
+        if (/^\/console\/api\/data\/communities\/[A-Za-z0-9_-]{1,80}\/settings\/[A-Za-z0-9._:-]{2,160}\/history$/.test(pathname)) {
+          if (!Array.isArray(result.data)) throw new Error('Invalid settings history');
+          return send(response, 200, result.data.map(item => ({
+            id: item.id, actorId: item.actorId, reason: item.reason, createdAt: item.createdAt,
+          })));
+        }
+        if (pathname === '/console/api/data/secrets') {
+          if (!Array.isArray(result.data)) throw new Error('Invalid secrets response');
+          return send(response, 200, result.data.map(item => ({
+            key: item.key, description: item.description, version: item.version,
+            rotatedAt: item.rotatedAt, updatedAt: item.updatedAt,
+          })));
+        }
+        if (pathname.startsWith('/console/api/data/secrets/') && pathname.endsWith('/history')) {
+          if (!Array.isArray(result.data)) throw new Error('Invalid secret history');
+          return send(response, 200, result.data.map(item => ({
+            version: item.version, actorId: item.actorId, reason: item.reason, createdAt: item.createdAt,
+          })));
+        }
+        if (pathname === '/console/api/data/audit') {
+          if (!Array.isArray(result.data)) throw new Error('Invalid audit records');
+          return send(response, 200, result.data.map(item => ({
+            id: item.id, actorId: item.actorId, actorType: item.actorType,
+            action: item.action, resource: item.resource, resourceId: item.resourceId,
+            createdAt: item.createdAt,
+          })));
         }
         return send(response, result.status, result.data);
       }

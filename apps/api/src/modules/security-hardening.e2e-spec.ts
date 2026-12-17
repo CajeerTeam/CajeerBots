@@ -74,6 +74,23 @@ describe('1.0.3 security hardening: PostgreSQL acceptance', () => {
     expect(JSON.stringify(audit)).not.toContain(secondValue);
   });
 
+  it('creates secrets exactly once and never uses rotation to create absent secrets', async () => {
+    const service = new SecretsService(prisma);
+    const uniqueKey = `create_only_${id}`;
+    const neverUsedKey = `absent_${id}`;
+    try {
+      const created = await service.create({ key: uniqueKey, value: 'initial-secure-value' }, owner);
+      expect(created.version).toBe(1);
+      await expect(service.create({ key: uniqueKey, value: 'overwritten-secret' }, owner)).rejects.toThrow();
+      expect((await service.reveal(uniqueKey, owner)).value).toBe('initial-secure-value');
+      await expect(service.rotate(neverUsedKey, { value: 'must-not-create' }, owner)).rejects.toThrow();
+      expect(await prisma.secret.findUnique({ where: {key: neverUsedKey} })).toBeNull();
+      expect(await prisma.secretHistory.count({ where: { secret: {key:uniqueKey} } })).toBe(0);
+    } finally {
+      await prisma.secret.deleteMany({ where: { key: { in: [uniqueKey, neverUsedKey] } } });
+    }
+  });
+
   it('blocks unauthorized role assignment, allows delegated role and records audit', async () => {
     const roles = new RolesService(prisma);
     const users = new UsersService(prisma);
