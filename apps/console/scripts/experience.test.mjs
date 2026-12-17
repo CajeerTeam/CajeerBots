@@ -11,7 +11,7 @@ const entries = [
   {label:'Сборщик', search:'Сборщик Discord 300', facets:{provider:'discord'}},
   {label:'Бот VK', search:'Бот VK 400', facets:{provider:'vk'}},
 ];
-test('1.0.14: Unicode search, multiple terms, tenant-safe static filtering and sort', () => {
+test('1.1.0: Unicode search, multiple terms, tenant-safe static filtering and sort', () => {
   assert.equal(normalizedText('  БОТ  '), 'бот');
   assert.deepEqual(searchEntries(entries, {query:'бот'}).map(x=>x.label), ['Служебный бот','Бот VK']);
   assert.deepEqual(searchEntries(entries, {query:'vk 400',facets:{provider:'vk'}}).map(x=>x.label), ['Бот VK']);
@@ -21,7 +21,7 @@ test('1.0.14: Unicode search, multiple terms, tenant-safe static filtering and s
   assert.equal(searchEntries(entries, {query:'<img src=x onerror=alert(1)>'}).length,0);
   assert.equal(entries.length,4,'Filtering must not modify the source collection');
 });
-test('1.0.14: pagination clamps stale pages after a filter and avoids negative indexes',()=>{
+test('1.1.0: pagination clamps stale pages after a filter and avoids negative indexes',()=>{
   assert.deepEqual(paginateEntries(entries,2,2),{rows:entries.slice(2),page:2,pages:2,total:4,from:3,to:4});
   assert.equal(paginateEntries(entries,999,3).page,2);
   assert.equal(paginateEntries(entries,-4,3).page,1);
@@ -31,7 +31,7 @@ test('1.0.14: pagination clamps stale pages after a filter and avoids negative i
 });
 const listen = server => new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(`http://127.0.0.1:${server.address().port}`)));
 const close = server=>new Promise(resolve=>server.close(resolve));
-test('1.0.14: built UI loads module under CSP and data comes only from authorized upstream',async t=>{
+test('1.1.0: built UI loads module under CSP and data comes only from authorized upstream',async t=>{
   const build=spawnSync(process.execPath,['scripts/build.mjs'],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
   assert.equal(build.status,0,build.stderr);
   const upstreamRequests=[];
@@ -46,7 +46,7 @@ test('1.0.14: built UI loads module under CSP and data comes only from authorize
     if(req.url==='/api/communities/com1/bot-accounts')return send(200,[{id:'b1',provider:'telegram',username:'Служебный',isActive:true},{id:'b2',provider:'vk',username:'Помощник',isActive:false}]);
     if(req.url==='/api/communities/com1/bot-runtime/status')return send(200,[{accountId:'b1',runtime:{status:'running',stale:false}}]);
     if(req.url==='/api/health')return send(200,{status:'ok',checks:{database:{status:'ok'}}});
-    if(req.url==='/api/system/report')return send(200,{version:'1.0.14'});
+    if(req.url==='/api/system/report')return send(200,{version:'1.1.0'});
     if(req.url==='/api/observability/summary')return send(200,{activeAlertRules:2});
     if(req.url==='/api/observability/incidents')return send(200,[{code:'test-incident',severity:'warning',status:'open'}]);
     return send(404,{error:'Not found'});
@@ -72,7 +72,7 @@ test('1.0.14: built UI loads module under CSP and data comes only from authorize
   assert(!upstreamRequests.some(x=>x.path.includes('unknown-explorer')));
 });
 
-test('1.0.14: live explorer controls filter, paginate and render text without HTML interpolation',()=>{
+test('1.1.0: live explorer controls filter, paginate and render text without HTML interpolation',()=>{
   const oldDocument = globalThis.document;
   class Element {
     constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.textContent='';this.value='';this.attributes={};this.disabled=false;this.isConnected=true;}

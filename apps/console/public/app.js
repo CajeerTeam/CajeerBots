@@ -102,7 +102,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.14'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.1.0'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact')); 
@@ -564,7 +564,7 @@ init();
 
 
 
-// Users & Permissions (1.0.14): all data and mutations come from the existing
+// Users & Permissions (1.1.0): all data and mutations come from the existing
 // community User/Role APIs and the administrative account API, not local fixtures.
 async function mutateIdentity(path, method, data = {}) {
   const current = await api('session');
@@ -783,7 +783,7 @@ async function renderAdmins(target,alive) {
 }
 
 
-// Settings & Operations 1.0.14. All mutations use a CSRF-bound console route;
+// Settings & Operations 1.1.0. All mutations use a CSRF-bound console route;
 // the API's ScopedAuthGuard remains authoritative for tenant and permission checks.
 async function mutateOperations(path, method, data = {}) {
   const current = await api('session');

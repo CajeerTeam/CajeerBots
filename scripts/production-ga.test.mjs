@@ -4,7 +4,7 @@ import { evaluateProduction, waitForProduction, productionCapacitySql, verifyPro
 import { main } from './instance-ops.mjs';
 
 const sample = Object.freeze({
-  version:'1.0.14', health:{ api:true, runtime:true, worker:true },
+  version:'1.1.0', health:{ api:true, runtime:true, worker:true },
   communities:8, botAccounts:12, activeBots:12, healthyBots:12,
   capacity:null, backlog:1, oldestDueMs:80, dead:0,
 });

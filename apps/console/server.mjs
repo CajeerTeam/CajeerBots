@@ -298,6 +298,22 @@ export function createConsoleHandler(env = process.env) {
     const pathname = url.pathname;
     if (pathname === '/') { response.writeHead(302, { location: '/console/', 'cache-control': 'no-store' }); response.end(); return; }
     if (!pathname.startsWith('/console/')) return fail(response, 404, 'Not found');
+    if (pathname === '/console/health') {
+      if (request.method !== 'GET') return fail(response, 405, 'Method not allowed');
+      try {
+        // A missing compiled frontend or unreachable backend is NOT a ready Console.
+        for (const asset of ['index.html', 'app.js', 'explorer.js', 'styles.css']) {
+          const info = await stat(resolve(ASSETS, asset));
+          if (!info.isFile() || info.size === 0 || info.size > 2 * 1024 * 1024) throw Error('Invalid compiled Console asset');
+        }
+        const backend = await requestApi(config.api, '/api/health', 'GET', undefined, undefined, 2500);
+        if (backend.status !== 200 || backend.data?.status !== 'ok') throw Error('API is not ready');
+        return send(response, 200, { status: 'ok' });
+      } catch {
+        return send(response, 503, { status: 'unavailable' });
+      }
+    }
+
     if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST' && request.method !== 'PATCH' && request.method !== 'PUT' && request.method !== 'DELETE') return fail(response, 405, 'Method not allowed');
     if (!pathname.startsWith('/console/api/')) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return fail(response, 405, 'Method not allowed');

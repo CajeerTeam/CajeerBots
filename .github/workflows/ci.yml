@@ -81,6 +81,7 @@ jobs:
       - name: Browser + HTTP Management Console acceptance
         run: |
           command -v google-chrome || command -v chromium || command -v chromium-browser
+          pnpm test:management-ga
           pnpm test:management-console-acceptance
       - run: pnpm test:production-ga
       - run: node --test scripts/rc3-security.test.mjs
@@ -96,6 +97,7 @@ jobs:
           docker compose --env-file .env.production -f docker-compose.prod.yml --profile console up -d --wait --wait-timeout 240
           curl --fail --silent http://127.0.0.1:3000/api/health
           curl --fail --silent http://127.0.0.1:4173/console/ | grep -q "Management Console"
+          curl --fail --silent http://127.0.0.1:4173/console/health | grep -q '"status":"ok"' 
           # Console service must have no DB password, JWT signing key, admin bootstrap token or secrets.
           docker compose --env-file .env.production -f docker-compose.prod.yml --profile console exec -T console node -e "for(const k of ['DATABASE_URL','JWT_SECRET','CAJEER_ADMIN_TOKEN','SECRETS_ENCRYPTION_KEY'])if(process.env[k])process.exit(1)"
           test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4173/console/api/data/communities)" = 401

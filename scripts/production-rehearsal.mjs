@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [baselineImage, targetImage, reportArg, countArg = '100', concurrencyArg = '8', patchBaselineImage, previousImage] = process.argv.slice(2);
-assert(baselineImage && targetImage && reportArg, 'Usage: production-rehearsal.mjs BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_113_IMAGE');
+assert(baselineImage && targetImage && reportArg, 'Usage: production-rehearsal.mjs BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_114_IMAGE');
 assert.notEqual(baselineImage, targetImage);
 assert.equal(process.env.CAJEER_REHEARSAL_ISOLATED, '1', 'Explicit disposable instance confirmation required');
 const count = Number(countArg), concurrency = Number(concurrencyArg);
@@ -25,7 +25,7 @@ const fixtureConfig = `\nBOT_WEBHOOK_CREDENTIALS={"rehearsal-discord":{"publicKe
 writeFileSync(envFile, readFileSync(join(root, '.env.production.example'), 'utf8')
   .replace('BOT_WEBHOOK_CREDENTIALS={}', '')
   .replaceAll('replace-with-generated-password', password).replaceAll('replace-with-generated-secret', () => randomBytes(48).toString('base64url')) + '\nCAJEER_REHEARSAL_ISOLATED=1\nCAJEER_API_HOST_PORT=0\nCAJEER_BOT_HOST_PORT=0\nAPI_RATE_LIMIT_MAX=50000\nEVENT_API_WORKER_INTERVAL_MS=250\nEVENT_API_WORKER_BATCH_SIZE=100\n' + fixtureConfig, { mode: 0o600 });
-const report = { format: 'cajeerbots.rehearsal.v1', startedAt: new Date().toISOString(), baselineImage, targetImage, baselineVersion: '1.0.0-rc.6', targetVersion: '1.0.14', count, concurrency, phases: [], passed: false };
+const report = { format: 'cajeerbots.rehearsal.v1', startedAt: new Date().toISOString(), baselineImage, targetImage, baselineVersion: '1.0.0-rc.6', targetVersion: '1.1.0', count, concurrency, phases: [], passed: false };
 const save = () => writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
 function run(cmd, args, options = {}) {
   const result = spawnSync(cmd, args, { cwd: root, env: options.env ?? process.env, timeout: 30 * 60 * 1000, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', options.capture ? 'pipe' : 'inherit', 'inherit'] });
@@ -56,7 +56,7 @@ try {
   assert.equal(run('docker',['image','inspect','--format','{{index .Config.Labels "org.opencontainers.image.revision"}}',targetImage],{capture:true}), report.commit, 'Target image must be built from current commit');
   phase('clean-install-stable', () => {
     compose(clean, targetImage, ['up', '-d', '--no-build', '--wait', '--wait-timeout', '240']);
-    assert.equal(compose(clean, targetImage, ['exec', '-T', 'api', 'node', 'apps/cli/dist/main.js', '--version'], true), '1.0.14');
+    assert.equal(compose(clean, targetImage, ['exec', '-T', 'api', 'node', 'apps/cli/dist/main.js', '--version'], true), '1.1.0');
   });
   // Exercise the real Console server against the running API and PostgreSQL,
   // including admin bootstrap, signed-in operations, CSRF, audit and session revoke.
@@ -67,6 +67,18 @@ try {
     assert.equal(result.auditVerified,true);
     assert.equal(result.sessionRevoked,true);
     return result;
+  });
+  phase('console-managed-ga-readiness', () => {
+    const container = compose(clean, targetImage, ['ps', '-q', 'console'], true);
+    assert(/^[a-f0-9]{12,64}$/.test(container), 'Managed Console container not found');
+    const consoleImageId = run('docker', ['inspect', '--format', '{{.Image}}', container], {capture:true});
+    assert.equal(consoleImageId, report.targetImageId, 'Console not running tested production image');
+    const version = compose(clean, targetImage, ['exec', '-T', 'console', 'node', '-p', "require('node:fs').readFileSync('VERSION','utf8').trim()"], true);
+    assert.equal(version, '1.1.0');
+    const result = JSON.parse(compose(clean, targetImage, ['exec', '-T', 'console', 'node', '-e',
+      "fetch('http://127.0.0.1:4173/console/health',{signal:AbortSignal.timeout(5000)}).then(async r=>{console.log(JSON.stringify({healthy:r.ok && (await r.json()).status==='ok'}))}).catch(()=>process.exit(1))"], true));
+    assert.equal(result.healthy, true, 'Production Console readiness probe failed');
+    return {passed:true, healthy:true, version, imageId: consoleImageId};
   });
   phase('pilot-capacity-enforcement', () => {
     compose(clean,targetImage,['exec','-T','api','node','scripts/pilot-capacity-e2e.mjs']);
@@ -94,7 +106,7 @@ try {
   // Restart worker and drain so instance backup has a consistent delivered-state baseline.
   phase('worker-restart', () => compose(source, baselineImage, ['start', 'worker']));
   state = phase('queue-drain', () => workload(source, baselineImage, 'drain', state, process.env.REHEARSAL_DRAIN_MS ?? 180000));
-  phase('upgrade-rc6-to-stable', () => ops('upgrade', source, envFile, baselineImage, backup, targetImage, '1.0.14'));
+  phase('upgrade-rc6-to-stable', () => ops('upgrade', source, envFile, baselineImage, backup, targetImage, '1.1.0'));
   phase('verify-upgraded-data', () => { installWorkload(source, targetImage); return workload(source, targetImage, 'verify', state); });
   // New RC6 work exercises duplicate IDs under load after migrating the old data.
   let after = phase('stable-community-backup-restore', () => workload(source, targetImage, 'prepare'));
@@ -112,7 +124,7 @@ try {
     const stableBackup = join(dir, 'stable-backup');
     ops('backup', source, envFile, targetImage, stableBackup);
     ops('restore', stableRestored, stableBackup);
-    ops('start', stableRestored, join(stableBackup, 'env.production'), targetImage, '1.0.14');
+    ops('start', stableRestored, join(stableBackup, 'env.production'), targetImage, '1.1.0');
     return workload(stableRestored, targetImage, 'verify', after);
   });
   phase('stable-patch-upgrade-restore', () => {
@@ -129,28 +141,28 @@ try {
     assert.equal(data.load.passed,true);
     compose(patch,patchBaselineImage,['start','worker']);
     data=workload(patch,patchBaselineImage,'drain',data,process.env.REHEARSAL_DRAIN_MS??180000);
-    ops('upgrade',patch,envFile,patchBaselineImage,patchBackup,targetImage,'1.0.14');
+    ops('upgrade',patch,envFile,patchBaselineImage,patchBackup,targetImage,'1.1.0');
     const upgraded=workload(patch,targetImage,'verify',data);
     assert.equal(upgraded.id,data.id);
     ops('restore',patchRestored,patchBackup);
     ops('start',patchRestored,join(patchBackup,'env.production'),patchBaselineImage,'1.0.0');
     const restoredData=workload(patchRestored,patchBaselineImage,'verify',data);
     assert.equal(restoredData.id,data.id);
-    return {...data,baselineVersion:'1.0.0',baselineImageId:oldId,targetVersion:'1.0.14',upgraded:true,restored:true};
+    return {...data,baselineVersion:'1.0.0',baselineImageId:oldId,targetVersion:'1.1.0',upgraded:true,restored:true};
   });
   phase('previous-patch-upgrade-restore', () => {
-    assert(previousImage, 'Exact 1.0.13 source baseline required');
+    assert(previousImage, 'Exact 1.0.14 source baseline required');
     const baselineCommit = process.env.CAJEER_PREVIOUS_SOURCE_COMMIT;
     report.previousSourceCommit = baselineCommit;
-    assert(/^[a-f0-9]{40}$/.test(baselineCommit ?? ''), 'Exact 1.0.13 source SHA must be configured');
+    assert(/^[a-f0-9]{40}$/.test(baselineCommit ?? ''), 'Exact 1.0.14 source SHA must be configured');
     const previousId = run('docker',['image','inspect','--format','{{.Id}}',previousImage],{capture:true});
     assert.notEqual(previousId, report.targetImageId);
     assert.equal(run('docker',['image','inspect','--format','{{index .Config.Labels "org.opencontainers.image.revision"}}',previousImage],{capture:true}),baselineCommit);
     compose(previous,previousImage,['up','-d','--no-build','--wait','--wait-timeout','240']);
-    assert.equal(compose(previous,previousImage,['exec','-T','api','node','apps/cli/dist/main.js','--version'],true),'1.0.13');
+    assert.equal(compose(previous,previousImage,['exec','-T','api','node','apps/cli/dist/main.js','--version'],true),'1.0.14');
     installWorkload(previous,previousImage);
     const oldJobs=workload(previous,previousImage,'maintenanceJobs');
-    assert(oldJobs.every(j=>j.payload.version==='1.0.13'));
+    assert(oldJobs.every(j=>j.payload.version==='1.0.14'));
     let data=workload(previous,previousImage,'prepare');
     compose(previous,previousImage,['stop','-t','40','worker']);
     data=workload(previous,previousImage,'publish',data,count,concurrency,process.env.REHEARSAL_P95_MS??1500,process.env.REHEARSAL_MIN_RPS??0);
@@ -158,13 +170,13 @@ try {
     compose(previous,previousImage,['start','worker']);
     data=workload(previous,previousImage,'drain',data,process.env.REHEARSAL_DRAIN_MS??180000);
     const previousBackup=join(dir,'previous-backup');
-    ops('upgrade',previous,envFile,previousImage,previousBackup,targetImage,'1.0.14');
+    ops('upgrade',previous,envFile,previousImage,previousBackup,targetImage,'1.1.0');
     const newJobs=workload(previous,targetImage,'maintenanceJobs');
-    assert.deepEqual(newJobs,oldJobs.map(j=>({...j,payload:{...j.payload,version:'1.0.14'}})));
+    assert.deepEqual(newJobs,oldJobs.map(j=>({...j,payload:{...j.payload,version:'1.1.0'}})));
     const upgraded=workload(previous,targetImage,'verify',data);
     assert.equal(upgraded.id,data.id);
     ops('restore',previousRestored,previousBackup);
-    ops('start',previousRestored,join(previousBackup,'env.production'),previousImage,'1.0.13');
+    ops('start',previousRestored,join(previousBackup,'env.production'),previousImage,'1.0.14');
     installWorkload(previousRestored,previousImage);
     assert.deepEqual(workload(previousRestored,previousImage,'maintenanceJobs'),oldJobs);
     const recovered=workload(previousRestored,previousImage,'verify',data);
@@ -178,7 +190,7 @@ try {
     compose(previous,targetImage,['--profile','console','up','-d','--no-build','--wait','--wait-timeout','240']);
     const consoleAcceptance=JSON.parse(compose(previous,targetImage,['exec','-T','api','node','scripts/console-live-acceptance.mjs'],true));
     assert.equal(consoleAcceptance.passed,true);
-    return {...data, baselineVersion:'1.0.13',baselineCommit,baselineImageId:previousId,targetVersion:'1.0.14',upgraded:true,restored:true,maintenanceJobsMigrated:true,postUpgrade:fresh,consoleAcceptance};
+    return {...data, baselineVersion:'1.0.14',baselineCommit,baselineImageId:previousId,targetVersion:'1.1.0',upgraded:true,restored:true,maintenanceJobsMigrated:true,postUpgrade:fresh,consoleAcceptance};
   });
   report.passed = true;
 } catch (error) { console.error(error.message); process.exitCode = 1; }

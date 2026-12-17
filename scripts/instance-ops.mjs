@@ -13,6 +13,8 @@ import { capacitySql, pilotLimits, verifyCapacitySql, evaluatePilot, waitForPilo
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = ['database.dump', 'redis.tar', 'storage.tar', 'extensions.tar', 'env.production'];
 const services = ['api', 'bot-runtime', 'worker', 'migrate'];
+const consoleVersion = '1.1.0';
+export const productionServices = (version) => version === consoleVersion ? ['api', 'bot-runtime', 'worker', 'console'] : ['api', 'bot-runtime', 'worker'];
 const timeout = 30 * 60 * 1000;
 function assert(condition, message) { if (!condition) throw new Error(message); }
 export async function fingerprint(path) {
@@ -87,9 +89,25 @@ function currentImage(c, cfg, paused = false) {
     const current = Object.fromEntries(inspected.Config.Env.map((entry) => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]));
     for (const [key, value] of Object.entries(cfg.services[name].environment ?? {})) assert(current[key] === String(value), `Configuration drift: ${name}.${key}`);
   }
+  if ((version === consoleVersion || (paused && cfg.services.console)) && cfg.services.console) {
+    const container = c(['ps', '-aq', 'console'], { capture: true });
+    // During normal running checks, Console is mandatory in GA.
+    if (!paused || container) {
+      assert(container && !container.includes('\n'), 'Console container missing');
+      const inspected = JSON.parse(run(['inspect', container], { capture: true }))[0];
+      assert(inspected.Image === actual.Image, 'Console image differs from API image');
+      if (paused) assert(!inspected.State.Running, 'Console must be paused');
+      else assert(inspected.State.Running, 'Console is not running');
+      const actualEnv = Object.fromEntries(inspected.Config.Env.map(entry => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]));
+      for (const [key, value] of Object.entries(cfg.services.console.environment ?? {})) {
+        assert(actualEnv[key] === String(value), `Console configuration drift: ${key}`);
+      }
+    }
+  }
   return { version, image: cfg.services.api.image, imageId: actual.Image };
 }
 function quiesce(c) {
+  if (c(['ps', '-aq', 'console'], { capture: true })) c(['stop', '-t', '40', 'console']);
   c(['stop', '-t', '40', 'api', 'bot-runtime', 'worker', 'migrate']);
   assert(!c(['ps', '-q', '--status', 'running', ...services], { capture: true }), 'Application writers are still running');
   for (const name of ['api', 'bot-runtime', 'worker']) {
@@ -180,6 +198,13 @@ async function restore(project, dir) {
   console.log(JSON.stringify({ restored: true, project, version: manifest.version, applicationStopped: true }));
 }
 export function migrationCommand(seed) { return ['node', '-e', "const fs=require('node:fs');const {spawnSync}=require('node:child_process');const run=(cmd,args)=>{const r=spawnSync(cmd,args,{stdio:'inherit'});if(r.error)throw r.error;if(r.status!==0)process.exit(r.status??1)};const version=fs.readFileSync('VERSION','utf8').trim();if(version==='1.0.0-rc.6'){run('pnpm',['prisma:deploy']);if(process.argv[1]==='seed')run('pnpm',['prisma:seed'])}else{if(!fs.existsSync('prisma/seed.js'))throw Error('Compiled seed missing');run(process.execPath,['node_modules/prisma/build/index.js','migrate','deploy']);if(process.argv[1]==='seed')run(process.execPath,['prisma/seed.js'])}", seed ? 'seed' : 'migrate']; }
+function startConsole(c, version) {
+  if (!productionServices(version).includes('console')) return;
+  c(['--profile', 'console', 'up', '-d', '--no-deps', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '120', 'console']);
+  const result = c(['exec', '-T', 'console', 'node', '-e',
+    "const fs=require('node:fs');const version=fs.readFileSync('VERSION','utf8').trim();fetch('http://127.0.0.1:4173/console/health',{signal:AbortSignal.timeout(4000)}).then(async r=>{const data=await r.json();if(!r.ok||data.status!=='ok')process.exit(1);console.log(version)}).catch(()=>process.exit(1))"], {capture:true});
+  assert(result === version, `Console version/readiness mismatch: ${result}`);
+}
 function start(c, version, beforeStart = () => {}) {
   assert(!c(['ps', '-q', '--status', 'running', ...services], { capture: true }), 'Stop application writers before migrations');
   const imageVersion = c(['run', '--rm', '--no-deps', '-T', '--entrypoint', 'node', 'api', '-p', "require('fs').readFileSync('VERSION','utf8').trim()"], { capture: true });
@@ -191,6 +216,7 @@ function start(c, version, beforeStart = () => {}) {
   c(['up', '-d', '--no-deps', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '240', 'api', 'bot-runtime', 'worker']);
   const report = c(['exec', '-T', 'api', 'node', '-e', `fetch('http://127.0.0.1:3000/api/system/report',{headers:{'x-api-key':process.env.CAJEER_ADMIN_TOKEN},signal:AbortSignal.timeout(5000)}).then(async r=>{if(!r.ok)throw Error('report '+r.status);console.log((await r.json()).version)}).catch(()=>process.exit(1))`], { capture: true });
   assert(report === version, `Unexpected running version: ${report}`);
+  startConsole(c, version);
 }
 function safeDestination(path) {
   const rel = relative(root, path);
@@ -218,7 +244,7 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
     if (upgrade) {
       safeDestination(upgrade.destination);
       old = compose(project,envFile,upgrade.oldImage);
-      assert(ga ? currentImage(old,config(old)).version === '1.0.6' : ['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5','1.0.6'].includes(currentImage(old,config(old)).version),ga ? 'GA cutover requires a running 1.0.6 instance' : 'Pilot upgrade requires a running RC6 or 1.0.0–1.0.6 instance');
+      assert(ga ? ['1.0.6','1.0.7','1.0.8','1.0.9','1.0.10','1.0.11','1.0.12','1.0.13','1.0.14'].includes(currentImage(old,config(old)).version) : ['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5','1.0.6'].includes(currentImage(old,config(old)).version),ga ? 'GA upgrade requires a running 1.0.6–1.0.14 instance' : 'Pilot upgrade requires a running RC6 or 1.0.0–1.0.6 instance');
       const count = old(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"','pilot',`SELECT (SELECT count(*) FROM communities)::text || ',' || (SELECT count(*) FROM bot_accounts)::text`],{capture:true}).split(',').map(Number);
       assert(count.length===2 && count.every(Number.isSafeInteger) && (ga || (count[0]<=limits.maxCommunities && count[1]<=limits.maxBotAccounts)),'Current instance exceeds pilot limits');
     } else if (resume) {
@@ -226,6 +252,14 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
       assert(currentImage(c,cfg,true).imageId===id,'Paused pilot image differs from verified release');
     } else assertFresh(c,project);
     assert(cfg.services.api.ports?.every(p=>p.host_ip==='127.0.0.1') && cfg.services['bot-runtime'].ports?.every(p=>p.host_ip==='127.0.0.1'), 'Pilot ports must be loopback only');
+    if (ga) {
+      assert(cfg.services.console && cfg.services.console.image === cfg.services.api.image, 'GA requires same immutable Console and API image');
+      const publicOrigin = new URL(cfg.services.console.environment.CONSOLE_PUBLIC_ORIGIN);
+      assert(publicOrigin.protocol === 'https:' && publicOrigin.pathname === '/' && !publicOrigin.username && !publicOrigin.password,
+        'GA Console requires a clean HTTPS public origin');
+      assert(cfg.services.console.ports?.every(p => p.host_ip === '127.0.0.1'), 'GA Console must only expose a loopback port');
+    }
+
     if (!resume) { run(['load','--input',archive]); assert(imageId(id) === id,'Loaded image ID mismatch'); run(['tag',id,image]); }
     else assert(imageId(image)===id,'Installed pilot image differs from verified release');
     const actualVersion = c(['run','--rm','--no-deps','-T','--entrypoint','node','api','-p',"require('fs').readFileSync('VERSION','utf8').trim()"],{capture:true});
@@ -252,12 +286,13 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
         c(['run','--rm','--no-deps','-T','migrate',...migrationCommand(true)]);
         setCapacity();
         c(['up','-d','--no-deps','--no-build','--pull','never','--wait','--wait-timeout','240','api','bot-runtime','worker']);
+        if (ga) startConsole(c, stableVersion);
       }
       assert(currentImage(c,cfg).imageId===id,'Running pilot image differs');
       const status = ga ? await waitForProduction(() => readPilotStatus(c)) : await waitForPilot(() => readPilotStatus(c));
       assert(status.passed===true,`${ga ? 'GA' : 'Pilot'} health/capacity gate failed: ${status.failures.join(', ')}`);
       console.log(JSON.stringify({deployed:true,ga,resumed:resume,project,image,imageId:id,commit:manifest.commit,status,...(upgrade?{backup:upgrade.destination}: {})}));
-    } catch(error) { c(['stop','-t','40',...services]); throw error; }
+    } catch(error) { if (c(['ps','-aq','console'],{capture:true})) c(['stop','-t','40','console']); c(['stop','-t','40',...services]); throw error; }
   } finally { rmSync(staging,{recursive:true,force:true}); }
 }
 function readPilotStatus(c) {
@@ -280,9 +315,14 @@ export async function main(argv) {
     if (action === 'pilot-deploy') { assert(argv.length === 7,'pilot-deploy PROJECT ENV BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS'); await deployPilot(project,resolve(envArg),resolve(image),resolve(arg),targetVersion,argv[6]); return; }
     if (['pilot-status','pilot-pause','ga-status','ga-pause'].includes(action)) {
       assert(argv.length === 4,'pilot/ga-status/pause PROJECT ENV IMAGE'); const c=compose(project,resolve(envArg),image); const cfg=config(c);
-      if(action==='pilot-pause' || action==='ga-pause') { c(['stop','-t','40',...services]); assert(!c(['ps','-q','--status','running',...services],{capture:true}),'Application writers are still running'); console.log(JSON.stringify({paused:true,project})); return; }
+      if(action==='pilot-pause' || action==='ga-pause') { if (c(['ps','-aq','console'],{capture:true})) c(['stop','-t','40','console']); c(['stop','-t','40',...services]); assert(!c(['ps','-q','--status','running',...services],{capture:true}),'Application writers are still running'); console.log(JSON.stringify({paused:true,project})); return; }
       const identity = currentImage(c,cfg);
       assert(identity.version===stableVersion,'Release running version mismatch');
+      if (action === 'ga-status') {
+        const ready = c(['exec','-T','console','node','-e',
+          "fetch('http://127.0.0.1:4173/console/health',{signal:AbortSignal.timeout(4000)}).then(async r=>process.exit(r.ok&&(await r.json()).status==='ok'?0:1)).catch(()=>process.exit(1))"], {capture:true});
+        assert(ready === '', 'Console readiness check returned unexpected output');
+      }
       const snapshot=readPilotStatus(c);
       const status = action === 'ga-status' ? evaluateProduction(snapshot) : evaluatePilot(snapshot);
       console.log(JSON.stringify({...snapshot,...status, project, imageId:identity.imageId, checkedAt:new Date().toISOString()}));
@@ -301,7 +341,7 @@ export async function main(argv) {
     assert(actualVersion === version && newId !== imageId(image), 'Wrong or unchanged target image');
     await backup(c, project, envFile, dest);
     try { assert(imageId(newImage) === newId, 'Target image changed'); start(next, version); }
-    catch (error) { next(['stop', '-t', '40', ...services]); throw error; }
+    catch (error) { if (next(['ps','-aq','console'],{capture:true})) next(['stop','-t','40','console']); next(['stop', '-t', '40', ...services]); throw error; }
     console.log(JSON.stringify({ upgraded: true, version, backup: dest }));
   } finally { rmSync(lock, { recursive: true, force: true }); }
 }

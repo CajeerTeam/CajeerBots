@@ -1,3 +1,12 @@
+## [1.1.0] — Production GA & Management Console (release candidate source)
+
+- Production GA managed deployments now bring up and verify the actual Console process alongside API, Bot Runtime and Worker, and stop it during maintenance, backup, pause, or failed updates.
+- Console exposes `GET /console/health`: 200 only with all compiled web assets and a healthy backend, otherwise 503. Docker health probes and `ga:status` use the new check.
+- GA upgrades accept the previous 1.0.14 installation, preserve its database through backup, and verify post-migration Console readiness and image identity.
+- Mandatory signed release rehearsal now tests the exact immutable 1.0.14 baseline and binds the live GA Console to the tested image SHA, release version, and PostgreSQL/authorization acceptance evidence.
+- Maintenance migration updates only untouched built-in jobs; user schedules are never reset.
+- Full browser, PostgreSQL, Docker, provider and public release evidence remains an external deployment requirement; source-only patch is not a certified public GA release.
+
 ## [1.0.14] — Management Console Acceptance
 
 - Real Chromium end-to-end Console login, navigation, XSS-safe rendering, CSRF and logout acceptance test.
