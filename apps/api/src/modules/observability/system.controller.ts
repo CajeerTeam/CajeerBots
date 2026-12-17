@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, NotFoundException, UseGuards } from '@nestjs/common';
 import { createMetricsRegistry, createDiagnosticReport } from '@cajeerbots/observability';
 import { permissions } from '@cajeerbots/security';
 import { RequireScopes } from '../shared/scopes.decorator.js';
@@ -12,7 +12,7 @@ export class SystemController {
   getSystemReport() {
     return {
       app: process.env.APP_NAME ?? 'CajeerBots',
-      version: '1.0.5',
+      version: '1.0.6',
       runtime: process.version,
       language: process.env.APP_LANGUAGE ?? 'ru',
       database: 'PostgreSQL 17+ primary, PostgreSQL 18+ recommended',
@@ -37,7 +37,11 @@ export class SystemController {
   }
 
   @Get('metrics')
+  @UseGuards(ScopedAuthGuard)
+  @RequireScopes(permissions.systemRead)
+  @Header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
   async getMetrics(): Promise<string> {
+    if (process.env.PROMETHEUS_ENABLED === 'false') throw new NotFoundException('Metrics are disabled');
     const registry = createMetricsRegistry();
     return registry.metrics();
   }

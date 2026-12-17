@@ -71,6 +71,7 @@ jobs:
       - run: pnpm test:security-hardening
       - run: pnpm test:runtime-reliability
       - run: pnpm test:release-automation
+      - run: pnpm test:production-operations
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
       - run: pnpm smoke:runtime
@@ -83,6 +84,9 @@ jobs:
         run: |
           docker compose --env-file .env.production -f docker-compose.prod.yml up -d --wait --wait-timeout 240
           curl --fail --silent http://127.0.0.1:3000/api/health
+          # Verify the real, authenticated Prometheus endpoint and its exposition format.
+          docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api node -e "fetch('http://127.0.0.1:3000/api/system/metrics',{headers:{'x-api-key':process.env.CAJEER_ADMIN_TOKEN}}).then(async r=>{const t=await r.text();if(!r.ok||!r.headers.get('content-type')?.includes('text/plain')||!t.includes('cajeer_http_requests_total')||!t.includes('cajeer_api_ready'))process.exit(1)}).catch(()=>process.exit(1))"
+          node scripts/production-ops-load.mjs http://127.0.0.1:3000/api/health 30 2 5000 0
           curl --fail --silent http://127.0.0.1:3101/runtime/health
           docker compose --env-file .env.production -f docker-compose.prod.yml exec -T worker node -e "fetch('http://127.0.0.1:3102/worker/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
           docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api node apps/cli/dist/main.js --version

@@ -6,7 +6,7 @@ import rateLimit from '@fastify/rate-limit';
 import RedisModule from 'ioredis';
 import { loadConfigOrThrow } from '@cajeerbots/config';
 import { PrismaService } from '@cajeerbots/db';
-import { startTracing } from '@cajeerbots/observability';
+import { recordHttpRequest, setApiReady, startTracing } from '@cajeerbots/observability';
 import { AppModule } from './modules/app.module.js';
 
 // ioredis 5.0.0 exposes the constructor as its CommonJS default export.
@@ -20,6 +20,16 @@ async function bootstrap(): Promise<void> {
   }), { rawBody: true });
   try {
     const prisma = app.get(PrismaService);
+    const requestStarted = new WeakMap<object, bigint>();
+    const fastify = app.getHttpAdapter().getInstance();
+    fastify.addHook('onRequest', async (request) => { requestStarted.set(request, process.hrtime.bigint()); });
+    fastify.addHook('onResponse', async (request, reply) => {
+      const started = requestStarted.get(request);
+      if (started === undefined) return;
+      requestStarted.delete(request);
+      recordHttpRequest(request.method, request.routeOptions?.url, reply.statusCode, Number(process.hrtime.bigint() - started) / 1e6);
+    });
+    fastify.addHook('onClose', async () => { setApiReady(false); });
     await app.register(helmet);
     app.getHttpAdapter().getInstance().addHook('onSend', async (_request, reply) => {
       reply.header('cache-control', 'no-store');
@@ -47,6 +57,7 @@ async function bootstrap(): Promise<void> {
     app.enableShutdownHooks();
     app.setGlobalPrefix('api');
     await app.listen({ port: config.APP_PORT, host: config.APP_HOST });
+    setApiReady(true);
   } catch (error) {
     await app.close();
     throw error;

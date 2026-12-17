@@ -1,11 +1,17 @@
-## [1.0.5] - 2026-12-17
+## [1.0.6] - 2026-12-18
 
-### CI/CD & Release Automation
+- Stable process-wide Prometheus counters, histograms, health gauge, and authenticated Prometheus text-format endpoint.
+- Alert evaluation now requires fresh metric samples and sustained threshold windows; resolved events are emitted only after a fresh recovery reading.
+- Offline verified instance backup rotation with always-attempted restart, retention validation and private backup directories.
+- Bounded real HTTP load probe for staging and regression tests for failure scenarios.
+- Direct 1.0.5 → 1.0.6 upgrade rehearsal and preservation of operator-maintained scheduled jobs.
+
+## 1.0.5 — CI/CD & Release Automation
 
 - Release artifacts are built, rehearsed and signed from one immutable commit and exact Docker image ID.
 - GitHub publication verifies the Ed25519 signature, image, evidence and remote asset bytes before making a draft public; interrupted drafts are safely resumable.
 - Runtime image publication reuses the tested tarball, validates the registry tag and verifies the pulled image after push.
-- Production upgrade rehearsal now covers 1.0.4 to 1.0.5 with backup, restore, maintenance job migration and post-upgrade writes.
+- Production upgrade rehearsal now covers 1.0.5 to 1.0.6 with backup, restore, maintenance job migration and post-upgrade writes.
 - Release workflows and publish paths are version-consistent, with explicit immutable previous-source references.
 
 ## 1.0.4 — Runtime Reliability
