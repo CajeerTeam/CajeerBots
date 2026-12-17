@@ -72,6 +72,7 @@ jobs:
       - run: pnpm test:runtime-reliability
       - run: pnpm test:release-automation
       - run: pnpm test:production-operations
+      - run: pnpm test:production-ga
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
       - run: pnpm smoke:runtime

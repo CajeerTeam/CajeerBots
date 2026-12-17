@@ -17,13 +17,13 @@ function fixture(t) {
   mkdirSync(backups, { mode: 0o700 });
   return { dir, env, backups };
 }
-function dummyManifest() { return { project: 'demo', version: '1.0.6', files: { 'database.dump': { bytes: 42, sha256: 'abc' } } }; }
+function dummyManifest() { return { project: 'demo', version: '1.0.7', files: { 'database.dump': { bytes: 42, sha256: 'abc' } } }; }
 
 test('backup rotation validates new snapshot, always restarts writers and retains newest two', async t => {
   const { env, backups } = fixture(t);
   for (const day of ['20261215','20261216']) mkdirSync(join(backups, `backup-${day}T120000Z-abcdefabcdef`), { mode: 0o700 });
   const calls = [];
-  const result = await rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.6', destinationRoot: backups, keep: 2, now }, {
+  const result = await rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.7', destinationRoot: backups, keep: 2, now }, {
     run: async args => { calls.push(args[0]); if (args[0] === 'backup') mkdirSync(args[4], { mode: 0o700 }); },
     verify: async () => dummyManifest(),
   });
@@ -36,7 +36,7 @@ test('failed backup still attempts restart and never prunes retained snapshots',
   const { env, backups } = fixture(t);
   const old = join(backups, 'backup-20261215T120000Z-abcdefabcdef'); mkdirSync(old);
   const calls = [];
-  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.6', destinationRoot: backups, now }, {
+  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.7', destinationRoot: backups, now }, {
     run: async args => { calls.push(args[0]); if (args[0] === 'backup') throw Error('pg_dump failed'); },
     verify: async () => dummyManifest(),
   }), /pg_dump failed/);
@@ -45,7 +45,7 @@ test('failed backup still attempts restart and never prunes retained snapshots',
 });
 test('restart failure blocks pruning and is surfaced to the operator', async t => {
   const { env, backups } = fixture(t);
-  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.6', destinationRoot: backups, now }, {
+  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.7', destinationRoot: backups, now }, {
     run: async args => { if (args[0] === 'backup') mkdirSync(args[4]); else throw Error('service failed readiness'); },
     verify: async () => dummyManifest(),
   }), /service failed readiness/);
@@ -54,11 +54,11 @@ test('restart failure blocks pruning and is surfaced to the operator', async t =
 test('unsafe backup root permissions and symlink root are rejected', async t => {
   const { env, backups } = fixture(t);
   chmodSync(backups, 0o755);
-  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.6', destinationRoot: backups }), /private/);
+  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.7', destinationRoot: backups }), /private/);
   chmodSync(backups, 0o700);
   const link = join(backups, '..', 'linked-backups');
   symlinkSync(backups, link);
-  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.6', destinationRoot: link }), /symlink|private/);
+  await assert.rejects(rotateBackups({ project: 'demo', envFile: env, image: 'cajeerbots:1.0.7', destinationRoot: link }), /symlink|private/);
 });
 test('load probe accepts only loopback health URLs, validates non-200 and measures real HTTP calls', async () => {
   assert.throws(() => validateTarget('http://evil.example/api/health'), /loopback/);

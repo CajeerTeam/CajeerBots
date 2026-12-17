@@ -1,3 +1,13 @@
+## [1.0.7] - 2026-12-18 — Production GA candidate
+
+- Implement verified signed-bundle deployment, upgrade from 1.0.6, status, pause and safe resume for the GA profile without limited-pilot quotas.
+- Retain the active pilot quota while taking the pre-migration backup; remove the singleton quota in a locked PostgreSQL transaction only after successful migrations and before starting application writers.
+- Add strict live production readiness verification of API/runtime/worker, dead letters, queue age and provider heartbeats; stale or missing data fails closed.
+- Add disposable PostgreSQL GA capacity acceptance that performs real writes above the old 5-community/10-bot pilot ceiling.
+- Bind the release gate and production rehearsal to an exact 1.0.6 source baseline, backup/restore, post-upgrade writes and tested Docker image; preserve historical RC6/1.0.0 upgrade evidence.
+- Add GA regression tests, CI release checks, a maintenance-job migration and operational validation instructions.
+- Public GA requires independent CI, multi-day pilot, SLO and real-provider acceptance; the source patch alone cannot certify completion.
+
 ## [1.0.6] - 2026-12-18
 
 - Stable process-wide Prometheus counters, histograms, health gauge, and authenticated Prometheus text-format endpoint.

@@ -1,6 +1,6 @@
 # Roadmap CajeerBots до production
 
-Текущая ветка: `1.0.6` — Production Operations / Limited Production (реализация; допуск после CI, полного rehearsal и проверки подписанного пакета).
+Текущая исходная версия: `1.0.6`. Целевой патч: `1.0.7` — Production GA. Выпуск публичного GA допускается только после CI, rehearsal, проверки подписанных артефактов и эксплуатационного pilot acceptance.
 
 | Релиз | Работы | Критерий допуска |
 |---|---|---|
@@ -15,6 +15,6 @@
 | 1.0.4 | Runtime Reliability | Provider reconnect, durably fenced outbound delivery, bounded retry/dead-letter and rate-limit handling |
 | 1.0.5 | CI/CD & Release Automation | Signed release publication and exact tested-image promotion |
 | 1.0.6 | Production Operations | Monitoring, verified backup rotation and load acceptance |
-| 1.0.x | Production stabilization / GA | Исправления пилота, SLO, проверка восстановления, эксплуатационный допуск |
+| 1.0.7 | Production GA | Проверяемый релиз, безопасное развёртывание/обновление и обязательные эксплуатационные допуски |
 
-Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.6.md](RELEASE_VALIDATION_1.0.6.md). Не допускать production pilot до прохождения release gates; GA — после завершения пилота.
+Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.7.md](RELEASE_VALIDATION_1.0.7.md). Не публиковать публичный GA без реальных эксплуатационных доказательств, нагрузочной приёмки и подтверждения восстановления.

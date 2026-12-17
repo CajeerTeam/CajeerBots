@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 
 import { verifyReleaseFiles } from './release-artifacts.mjs';
 import { requireStableManifest, readStableEvidence, verifyImageArchive, stablePrefix, stableVersion, stableSuffixes } from './stable-evidence.mjs';
-import { capacitySql, pilotLimits, verifyCapacitySql, evaluatePilot, waitForPilot } from './pilot-policy.mjs';
+import { capacitySql, pilotLimits, verifyCapacitySql, evaluatePilot, waitForPilot, evaluateProduction, waitForProduction, productionCapacitySql, verifyProductionCapacitySql } from './pilot-policy.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = ['database.dump', 'redis.tar', 'storage.tar', 'extensions.tar', 'env.production'];
 const services = ['api', 'bot-runtime', 'worker', 'migrate'];
@@ -196,8 +196,8 @@ function safeDestination(path) {
   const rel = relative(root, path);
   assert((rel === '..' || rel.startsWith('../')) && !isAbsolute(rel), 'Backup must be outside the repository/build context');
 }
-async function deployPilot(project, envFile, bundle, publicKeyFile, communities, bots, upgrade, resume = false) {
-  const limits = resume ? undefined : pilotLimits(communities,bots);
+async function deployPilot(project, envFile, bundle, publicKeyFile, communities, bots, upgrade, resume = false, ga = false) {
+  const limits = resume || ga ? undefined : pilotLimits(communities,bots);
   const envStat = lstatSync(envFile);
   assert(envStat.isFile() && (envStat.mode & 0o077) === 0, 'Pilot env must be a regular private file (0600)');
   const staging = mkdtempSync(join(tmpdir(), 'cajeer-verified-release-'));
@@ -212,15 +212,15 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
     requireStableManifest(manifest);
     const id = await readStableEvidence(staging,manifest.commit);
     const archive = join(staging,stablePrefix+'.image.tar.gz'); verifyImageArchive(archive,id,manifest.commit);
-    const image = 'cajeerbots:pilot-'+id.slice(7);
+    const image = `cajeerbots:${ga ? 'ga' : 'pilot'}-` + id.slice(7);
     const c = compose(project,envFile,image); const cfg = config(c);
     let old;
     if (upgrade) {
       safeDestination(upgrade.destination);
       old = compose(project,envFile,upgrade.oldImage);
-      assert(['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5'].includes(currentImage(old,config(old)).version),'Pilot upgrade requires a running RC6 or 1.0.0–1.0.5 instance');
+      assert(ga ? currentImage(old,config(old)).version === '1.0.6' : ['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5','1.0.6'].includes(currentImage(old,config(old)).version),ga ? 'GA cutover requires a running 1.0.6 instance' : 'Pilot upgrade requires a running RC6 or 1.0.0–1.0.6 instance');
       const count = old(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"','pilot',`SELECT (SELECT count(*) FROM communities)::text || ',' || (SELECT count(*) FROM bot_accounts)::text`],{capture:true}).split(',').map(Number);
-      assert(count.length===2 && count.every(Number.isSafeInteger) && count[0]<=limits.maxCommunities && count[1]<=limits.maxBotAccounts,'Current instance exceeds pilot limits');
+      assert(count.length===2 && count.every(Number.isSafeInteger) && (ga || (count[0]<=limits.maxCommunities && count[1]<=limits.maxBotAccounts)),'Current instance exceeds pilot limits');
     } else if (resume) {
       // The signed release must match the previously installed, stopped containers.
       assert(currentImage(c,cfg,true).imageId===id,'Paused pilot image differs from verified release');
@@ -232,15 +232,15 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
     assert(actualVersion===stableVersion,'Wrong image version');
     if (upgrade) await backup(old,project,envFile,upgrade.destination);
     const setCapacity = () => {
-      assert(imageId(image)===id,'Pilot image tag changed');
-      c(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"','pilot',capacitySql(communities,bots)]);
+      assert(imageId(image)===id,'Release image tag changed');
+      c(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"','capacity', ga ? productionCapacitySql : capacitySql(communities,bots)]);
     };
     try {
       if (resume) {
         const checkCapacity = () => {
           assert(imageId(image)===id,'Pilot image tag changed');
-          const result=c(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"','pilot',verifyCapacitySql],{capture:true});
-          assert(result==='ok','Pilot capacity missing or inconsistent; refusing resume');
+          const result=c(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"','capacity',ga ? verifyProductionCapacitySql : verifyCapacitySql],{capture:true});
+          assert(result==='ok',ga ? 'GA capacity cutover incomplete; refusing resume' : 'Pilot capacity missing or inconsistent; refusing resume');
         };
         // Validate existing data before migration and again immediately before writers start.
         c(['up','-d','--wait','--wait-timeout','120','postgres','redis']);
@@ -254,9 +254,9 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
         c(['up','-d','--no-deps','--no-build','--pull','never','--wait','--wait-timeout','240','api','bot-runtime','worker']);
       }
       assert(currentImage(c,cfg).imageId===id,'Running pilot image differs');
-      const status = await waitForPilot(() => readPilotStatus(c));
-      assert(status.passed===true,`Pilot health/capacity gate failed: ${status.failures.join(', ')}`);
-      console.log(JSON.stringify({deployed:true,resumed:resume,project,image,imageId:id,commit:manifest.commit,status,...(upgrade?{backup:upgrade.destination}: {})}));
+      const status = ga ? await waitForProduction(() => readPilotStatus(c)) : await waitForPilot(() => readPilotStatus(c));
+      assert(status.passed===true,`${ga ? 'GA' : 'Pilot'} health/capacity gate failed: ${status.failures.join(', ')}`);
+      console.log(JSON.stringify({deployed:true,ga,resumed:resume,project,image,imageId:id,commit:manifest.commit,status,...(upgrade?{backup:upgrade.destination}: {})}));
     } catch(error) { c(['stop','-t','40',...services]); throw error; }
   } finally { rmSync(staging,{recursive:true,force:true}); }
 }
@@ -268,18 +268,25 @@ function readPilotStatus(c) {
 export async function main(argv) {
   const [action, project, envArg, image, arg, targetVersion] = argv;
   if (action === 'verify' && project && argv.length === 2) { console.log(JSON.stringify(await verifyBackup(resolve(project)), null, 2)); return; }
-  assert(['backup', 'restore', 'start', 'upgrade', 'pilot-deploy', 'pilot-upgrade', 'pilot-status', 'pilot-pause', 'pilot-resume'].includes(action) && project && /^[a-z0-9][a-z0-9_-]*$/.test(project), 'Usage: instance-ops.mjs backup PROJECT ENV IMAGE DEST | restore PROJECT BACKUP | start PROJECT ENV IMAGE VERSION | upgrade PROJECT ENV OLD_IMAGE DEST NEW_IMAGE VERSION | verify BACKUP | pilot-deploy PROJECT ENV BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS | pilot-upgrade PROJECT ENV OLD_IMAGE BACKUP BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS | pilot-status/pilot-pause PROJECT ENV IMAGE | pilot-resume PROJECT ENV BUNDLE PUBLIC_KEY');
+  assert(['backup', 'restore', 'start', 'upgrade', 'pilot-deploy', 'pilot-upgrade', 'pilot-status', 'pilot-pause', 'pilot-resume', 'ga-deploy', 'ga-upgrade', 'ga-status', 'ga-pause', 'ga-resume'].includes(action) && project && /^[a-z0-9][a-z0-9_-]*$/.test(project), 'Usage: instance-ops.mjs backup PROJECT ENV IMAGE DEST | restore PROJECT BACKUP | start PROJECT ENV IMAGE VERSION | upgrade PROJECT ENV OLD_IMAGE DEST NEW_IMAGE VERSION | verify BACKUP | pilot-deploy PROJECT ENV BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS | pilot-upgrade PROJECT ENV OLD_IMAGE BACKUP BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS | pilot-status/pilot-pause PROJECT ENV IMAGE | pilot-resume PROJECT ENV BUNDLE PUBLIC_KEY | ga-deploy PROJECT ENV BUNDLE PUBLIC_KEY | ga-upgrade PROJECT ENV OLD_IMAGE BACKUP BUNDLE PUBLIC_KEY | ga-status/ga-pause PROJECT ENV IMAGE | ga-resume PROJECT ENV BUNDLE PUBLIC_KEY');
   const lock = join(tmpdir(), `cajeerbots-instance-${process.getuid?.() ?? 'user'}-${project}.lock`);
   mkdirSync(lock, { mode: 0o700 });
   try {
+    if (action === 'ga-resume') { assert(argv.length===5,'ga-resume PROJECT ENV BUNDLE PUBLIC_KEY'); await deployPilot(project,resolve(envArg),resolve(image),resolve(arg),undefined,undefined,undefined,true,true); return; }
+    if (action === 'ga-upgrade') { assert(argv.length===7,'ga-upgrade PROJECT ENV OLD_IMAGE BACKUP BUNDLE PUBLIC_KEY'); await deployPilot(project,resolve(envArg),resolve(argv[5]),resolve(argv[6]),undefined,undefined,{oldImage:image,destination:resolve(arg)},false,true); return; }
+    if (action === 'ga-deploy') { assert(argv.length===5,'ga-deploy PROJECT ENV BUNDLE PUBLIC_KEY'); await deployPilot(project,resolve(envArg),resolve(image),resolve(arg),undefined,undefined,undefined,false,true); return; }
     if (action === 'pilot-resume') { assert(argv.length===5,'pilot-resume PROJECT ENV BUNDLE PUBLIC_KEY'); await deployPilot(project,resolve(envArg),resolve(image),resolve(arg),undefined,undefined,undefined,true); return; }
     if (action === 'pilot-upgrade') { assert(argv.length===9,'pilot-upgrade PROJECT ENV OLD_IMAGE BACKUP BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS'); await deployPilot(project,resolve(envArg),resolve(targetVersion),resolve(argv[6]),argv[7],argv[8],{oldImage:image,destination:resolve(arg)}); return; }
     if (action === 'pilot-deploy') { assert(argv.length === 7,'pilot-deploy PROJECT ENV BUNDLE PUBLIC_KEY MAX_COMMUNITIES MAX_BOTS'); await deployPilot(project,resolve(envArg),resolve(image),resolve(arg),targetVersion,argv[6]); return; }
-    if (action === 'pilot-status' || action === 'pilot-pause') {
-      assert(argv.length === 4,'pilot-status/pilot-pause PROJECT ENV IMAGE'); const c=compose(project,resolve(envArg),image); const cfg=config(c);
-      if(action==='pilot-pause') { c(['stop','-t','40',...services]); assert(!c(['ps','-q','--status','running',...services],{capture:true}),'Application writers are still running'); console.log(JSON.stringify({paused:true,project})); return; }
-      assert(currentImage(c,cfg).version===stableVersion,'Pilot running version mismatch');
-      const status=readPilotStatus(c); console.log(JSON.stringify(status)); if(!status.passed) throw Error('Pilot gate failed'); return;
+    if (['pilot-status','pilot-pause','ga-status','ga-pause'].includes(action)) {
+      assert(argv.length === 4,'pilot/ga-status/pause PROJECT ENV IMAGE'); const c=compose(project,resolve(envArg),image); const cfg=config(c);
+      if(action==='pilot-pause' || action==='ga-pause') { c(['stop','-t','40',...services]); assert(!c(['ps','-q','--status','running',...services],{capture:true}),'Application writers are still running'); console.log(JSON.stringify({paused:true,project})); return; }
+      const identity = currentImage(c,cfg);
+      assert(identity.version===stableVersion,'Release running version mismatch');
+      const snapshot=readPilotStatus(c);
+      const status = action === 'ga-status' ? evaluateProduction(snapshot) : evaluatePilot(snapshot);
+      console.log(JSON.stringify({...snapshot,...status, project, imageId:identity.imageId, checkedAt:new Date().toISOString()}));
+      if(!status.passed) throw Error('Operational gate failed'); return;
     }
     if (action === 'restore') { assert(argv.length === 3, 'restore PROJECT BACKUP'); await restore(project, resolve(envArg)); return; }
     assert(envArg && image && arg, 'Missing environment/image/argument');
