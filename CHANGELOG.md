@@ -1,3 +1,10 @@
+## [1.0.11] — Users & Permissions (2026-12-18)
+
+- Console: working management of community users (create, edit, assign/revoke roles), community roles (create and change permissions), admin accounts (create, edit, activate/deactivate), and administrative session revocation.
+- Auth API: transaction-backed admin account creation and editing; scope-delegation checks, audit logs, revocation of sessions on privilege changes, and protection of the last active wildcard administrator.
+- Console gateway: strict allowlist for user/role/admin/session mutations, CSRF/Origin enforcement and authenticated backend RBAC.
+- Acceptance: console HTTP security tests and PostgreSQL administrative-account integration tests; upgrade rehearsal from the exact 1.0.10 commit.
+
 ## [1.0.10] — Community Management (2026-12-18)
 
 - Management Console: создание и изменение сообществ через существующий RBAC-защищённый API; ввод проверяется до отправки, ошибки сервера выводятся без скрытого успеха.

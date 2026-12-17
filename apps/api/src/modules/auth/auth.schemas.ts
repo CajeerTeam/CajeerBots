@@ -58,3 +58,18 @@ export const rotateRecoveryCodesSchema = z.object({
   code: z.string().min(6).max(12).optional(),
   recoveryCode: z.string().min(8).max(32).optional(),
 });
+
+
+// Administrative accounts are separate from platform users managed inside a community.
+export const createAdminAccountSchema = z.object({
+  email,
+  password,
+  displayName: z.string().min(1).max(120).optional(),
+  scopes: z.array(scope).min(1).max(256),
+}).strict();
+
+export const updateAdminAccountSchema = z.object({
+  displayName: z.string().min(1).max(120).nullable().optional(),
+  scopes: z.array(scope).min(1).max(256).optional(),
+  isActive: z.boolean().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0);

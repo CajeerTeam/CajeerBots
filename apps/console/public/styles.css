@@ -6,3 +6,16 @@
 
 /* Community Management: forms and resource inspection, no secret values in summary. */
 .community-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;align-items:end}.community-form>.form-error{grid-column:1/-1}.community-form>.btn{justify-self:start}.community-form input{width:100%;background:#0d1728;color:#eaf0fb;border:1px solid #3b5068;border-radius:9px;padding:12px 13px}.community-actions{display:flex;align-items:center;gap:12px}.community-actions .select{flex:1;min-width:0}@media(max-width:700px){.community-form{grid-template-columns:1fr}.community-actions{flex-wrap:wrap}}
+
+/* Users, administrators and role assignment (1.0.11). */
+.identity-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;align-items:end;margin:12px 0}
+.identity-form>.form-error,.identity-form>.muted{grid-column:1/-1}
+.identity-form>.btn{justify-self:start}
+.identity-form input,.identity-form textarea,.identity-form select{min-width:0;width:100%;background:#0d1728;color:#eaf0fb;border:1px solid #3b5068;border-radius:9px;padding:12px 13px}
+.identity-form input:focus,.identity-form textarea:focus,.identity-form select:focus{border-color:var(--accent);outline:2px solid #284b82}
+.identity-entry{border-top:1px solid var(--border);padding:14px 0}
+.identity-entry summary{cursor:pointer;overflow-wrap:anywhere;font-weight:600}
+.identity-details{display:grid;gap:12px;padding:14px 0}
+.scope-editor{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;resize:vertical}
+.scope-multi{min-height:110px}
+@media(max-width:680px){.identity-form{grid-template-columns:1fr}}

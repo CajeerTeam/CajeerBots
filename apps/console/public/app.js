@@ -1,6 +1,6 @@
 const base = '/console';
 const app = document.querySelector('#app');
-const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', sessions: 'Сеансы', profile: 'Профиль' });
+const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', profile: 'Профиль' });
 let session = null;
 let communityId = null;
 let requestCounter = 0;
@@ -100,7 +100,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.10'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.11'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact'));
@@ -111,6 +111,9 @@ function renderShell(route) {
   if (route === 'overview') renderOverview(content, alive);
   else if (route === 'communities') renderCommunities(content, alive);
   else if (route === 'bots') renderBots(content, alive);
+  else if (route === 'users') renderUsers(content, alive);
+  else if (route === 'roles') renderRoles(content, alive);
+  else if (route === 'admins') renderAdmins(content, alive);
   else if (route === 'sessions') renderSessions(content, alive);
   else renderProfile(content);
 }
@@ -433,7 +436,14 @@ async function renderSessions(target, alive) {
     for (const item of sessions) {
       const line = node('div', 'list-row'); const desc = node('div', 'row-text');
       desc.append(node('strong', '', whenEmpty(item.userAgent, 'Неизвестный клиент')), node('span', 'muted', `Создан: ${formatDate(item.createdAt)} · IP: ${whenEmpty(item.ip, '—')}`));
-      line.append(desc, chip(item.revokedAt ? 'Отозван' : new Date(item.expiresAt).getTime() < Date.now() ? 'Истёк' : 'Активен', !item.revokedAt && new Date(item.expiresAt).getTime() > Date.now())); body.append(line);
+      const active = !item.revokedAt && new Date(item.expiresAt).getTime() > Date.now();
+      line.append(desc, chip(item.revokedAt ? 'Отозван' : active ? 'Активен' : 'Истёк', active));
+      if (active) line.append(button('Отозвать', async () => {
+        if (!window.confirm('Отозвать эту административную сессию?')) return;
+        try { await mutateIdentity(`sessions/${item.id}/revoke`, 'POST', {}); if (alive()) renderSessions(target, alive); }
+        catch (error) { window.alert(error.message); }
+      }, 'btn outline compact'));
+      body.append(line);
     }
   } catch (reason) { if (alive()) { body.replaceChildren(node('h2', '', 'Сеансы')); showError(body, reason.message); } }
 }
@@ -455,3 +465,208 @@ async function init() {
 }
 window.addEventListener('popstate', () => session ? renderShell(currentRoute()) : renderLogin());
 init();
+
+
+
+// Users & Permissions (1.0.11): all data and mutations come from the existing
+// community User/Role APIs and the administrative account API, not local fixtures.
+async function mutateIdentity(path, method, data = {}) {
+  const current = await api('session');
+  return api(`${path.startsWith('sessions/') ? '' : 'identity/'}${path}`, {
+    method, csrf: current.csrfToken, ...(method === 'DELETE' ? {} : { body: JSON.stringify(data) }),
+  });
+}
+function permitted(scope) {
+  const scopes = session?.principal?.scopes ?? session?.account?.scopes ?? [];
+  return scopes.includes('*') || scopes.includes(scope);
+}
+function fieldInput(value = '', max = 120, required = false) {
+  const input = node('input'); input.value = value; input.maxLength = max; input.required = required;
+  return input;
+}
+function scopesFrom(value) {
+  return String(value).split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+}
+function scopeEditor(scopes = []) {
+  const input = node('textarea', 'scope-editor'); input.value = scopes.join('\n'); input.rows = 4;
+  input.spellcheck = false; input.setAttribute('aria-label', 'Scopes (один на строку)');
+  return input;
+}
+function errorMessage(parent) {
+  const message = node('p', 'form-error'); message.setAttribute('role','status'); parent.append(message); return message;
+}
+function submitAction(form, btn, message, action) {
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); message.textContent = ''; btn.disabled = true;
+    try { await action(); }
+    catch (error) { message.textContent = error.message; }
+    finally { btn.disabled = false; }
+  });
+}
+async function chooseCommunity(target, alive, onChange) {
+  const communities = await api('data/communities');
+  if (!alive()) return null;
+  if (!Array.isArray(communities)) throw new Error('Некорректный список сообществ');
+  if (!communities.length) { target.append(node('p', 'notice', 'Нет доступных сообществ.')); return null; }
+  if (!communities.some(c => c.id === communityId)) communityId = communities[0].id;
+  const select = formSelect(communities.map(c => [c.id, `${whenEmpty(c.title,c.slug)} · ${c.slug}`]));
+  select.value = communityId; select.setAttribute('aria-label','Выберите сообщество');
+  select.addEventListener('change', () => { communityId = select.value; onChange(); });
+  const box = card('Сообщество'); box.append(formRow('Контекст сообщества',select)); target.append(box);
+  return select;
+}
+async function renderUsers(target, alive) {
+  target.replaceChildren(heading('Пользователи', 'Участники Telegram, VK и Discord, назначения ролей и права сообщества.'));
+  const root = node('div', 'stack'); target.append(root);
+  try {
+    const select = await chooseCommunity(root, alive, () => renderUsers(target,alive));
+    if (!select || !alive()) return;
+    const c = select.value;
+    const [users, roles] = await Promise.all([
+      api(`data/communities/${c}/users`), api(`data/communities/${c}/roles`).catch(() => null),
+    ]);
+    if (!alive() || communityId !== c) return;
+    if (!Array.isArray(users)) throw new Error('Некорректный список пользователей');
+    const canWrite = permitted('users:write');
+    if (canWrite) {
+      const add = card('Добавить участника'); const form = node('form','identity-form');
+      const provider = formSelect([['telegram','Telegram'],['vk','VK'],['discord','Discord']]);
+      const externalId = fieldInput('',120,true), username = fieldInput('',120), displayName = fieldInput('',160);
+      const locale = fieldInput('ru',12,true);
+      const submit = node('button','btn primary','Создать пользователя'); submit.type = 'submit';
+      form.append(formRow('Провайдер',provider), formRow('External ID',externalId),formRow('Username',username),formRow('Отображаемое имя',displayName),formRow('Язык',locale));
+      const status = errorMessage(form); form.append(submit); add.append(form); root.append(add);
+      submitAction(form,submit,status,async () => {
+        await mutateIdentity(`communities/${c}/users`,'POST',{ provider:provider.value,externalId:externalId.value, ...(username.value?{username:username.value}:{}), ...(displayName.value?{displayName:displayName.value}:{}),locale:locale.value });
+        if (alive()) renderUsers(target,alive);
+      });
+    }
+    const list = card(`Участники (${users.length})`); root.append(list);
+    if (!users.length) list.append(node('p','muted','В сообществе нет участников.'));
+    for (const user of users) {
+      const row = node('details','identity-entry'); row.append(node('summary','',`${readableCommunityUser(user)} · ${user.provider} · ${user.externalId}`));
+      const content = node('div','identity-details'); const form = node('form','identity-form');
+      const username = fieldInput(user.username ?? '',120), displayName = fieldInput(user.displayName ?? '',160), locale = fieldInput(user.locale ?? 'ru',12);
+      const save = node('button','btn compact','Сохранить профиль');save.type = 'submit';
+      form.append(formRow('Username',username),formRow('Имя',displayName),formRow('Язык',locale));
+      const status = errorMessage(form);if (canWrite) form.append(save);
+      else for(const input of [username,displayName,locale]) input.disabled = true;
+      if (canWrite) submitAction(form,save,status,async()=>{await mutateIdentity(`communities/${c}/users/${user.id}`,'PATCH',{username:username.value,displayName:displayName.value,locale:locale.value});if(alive()) renderUsers(target,alive);});
+      content.append(form);
+      const grants = card('Назначенные роли');
+      const memberships = Array.isArray(user.roles) ? user.roles : [];
+      for (const assignment of memberships) {
+        const role = assignment.role ?? {};
+        const line = node('div','list-row');line.append(node('span','',whenEmpty(role.title,role.code??assignment.roleId)));
+        if (canWrite) line.append(button('Снять',async()=>{
+          if (!window.confirm(`Снять роль ${role.code ?? ''}?`)) return;
+          try { await mutateIdentity(`communities/${c}/users/${user.id}/roles/${assignment.roleId}`,'DELETE'); if (alive()) renderUsers(target,alive); }
+          catch(error){window.alert(error.message);}
+        },'btn outline compact'));
+        grants.append(line);
+      }
+      if (canWrite && Array.isArray(roles) && roles.length) {
+        const form = node('form','identity-form');const selectRole = formSelect(roles.map(role => [role.id,`${role.title} (${role.code})`]));
+        const assign = node('button','btn compact','Назначить роль');assign.type='submit';
+        form.append(formRow('Роль',selectRole));const status=errorMessage(form);form.append(assign);
+        submitAction(form,assign,status,async()=>{await mutateIdentity(`communities/${c}/users/${user.id}/roles`,'POST',{roleId:selectRole.value});if(alive())renderUsers(target,alive);});
+        grants.append(form);
+      }
+      content.append(grants);row.append(content);list.append(row);
+    }
+  } catch(error){if(alive())showError(root,error.message);}
+}
+async function renderRoles(target,alive) {
+  target.replaceChildren(heading('Роли сообщества','Создание ролей и назначение разрешений, не превышающих полномочия оператора.'));
+  const root=node('div','stack');target.append(root);
+  try {
+    const select=await chooseCommunity(root,alive,()=>renderRoles(target,alive));
+    if(!select || !alive())return;
+    const c=select.value;
+    const [roles,permissions]=await Promise.all([api(`data/communities/${c}/roles`),api(`data/communities/${c}/roles/permissions`)]);
+    if(!alive() || communityId!==c)return;
+    if(!Array.isArray(roles)||!Array.isArray(permissions))throw new Error('Ошибка получения ролей или разрешений');
+    const canWrite=permitted('roles:write');
+    const forbiddenPrefixes = ['auth:','secrets:','security:','security_audit:','system:','audit:',
+      'config:','deployment:','release_gates:','release_candidate:','integration_tests:',
+      'import_export:','backups:','observability:','contracts:','docs:','updates:',
+      'registry:','storage:','devtools:','communities:','extensions:','webhooks:',
+      'outbox:','event_api:','scheduler:'];
+    const principalScopes = session.principal?.scopes ?? [];
+    const allowedScopes = permissions.filter(p=>typeof p.scope==='string' &&
+      p.scope !== '*' && p.scope !== 'platform:global' && !p.scope.startsWith('community:') &&
+      !forbiddenPrefixes.some(prefix=>p.scope.startsWith(prefix)) &&
+      (principalScopes.includes('*') || principalScopes.includes(p.scope)));
+    function scopePicker(initial = []) {
+      const select = node('select','scope-multi'); select.multiple=true;select.size=Math.min(10,Math.max(3,allowedScopes.length));
+      for (const permission of allowedScopes) {
+        const option=node('option','',permission.scope);option.value=permission.scope;option.selected=initial.includes(permission.scope);select.append(option);
+      }
+      return select;
+    }
+    const selectedScopes = select => Array.from(select.selectedOptions).map(option=>option.value);
+    if(canWrite){
+      const add=card('Создать роль');const form=node('form','identity-form');
+      const code=fieldInput('',80,true),title=fieldInput('',120,true),priority=fieldInput('100',5,true);priority.type='number';priority.min='0';priority.max='10000';
+      const picker=scopePicker();const submit=node('button','btn primary','Создать роль');submit.type='submit';
+      form.append(formRow('Код',code),formRow('Название',title),formRow('Приоритет',priority),formRow('Разрешения (Ctrl/Shift для нескольких)',picker));
+      const status=errorMessage(form);form.append(submit);add.append(form);root.append(add);
+      submitAction(form,submit,status,async()=>{await mutateIdentity(`communities/${c}/roles`,'POST',{code:code.value.trim(),title:title.value.trim(),priority:Number(priority.value),scopes:selectedScopes(picker)});if(alive())renderRoles(target,alive);});
+    }
+    const list=card(`Роли (${roles.length})`);root.append(list);
+    for(const role of roles){
+      const row=node('details','identity-entry');row.append(node('summary','',`${role.title} · ${role.code}`));
+      const form=node('form','identity-form');
+      const currentScopes=Array.isArray(role.permissions)?role.permissions.map(x=>x.permission?.scope).filter(Boolean):[];
+      const picker=scopePicker(currentScopes);
+      // Do not accidentally drop unknown permissions from a role through the UI.
+      const unknown=currentScopes.filter(s=>!allowedScopes.some(p=>p.scope===s));
+      form.append(node('p','muted small-text',`Приоритет: ${role.priority} · Пользователей: ${role.users?.length ?? 0}`),formRow('Разрешения',picker));
+      if(unknown.length) form.append(node('p','notice',`Есть разрешения, которые нельзя редактировать здесь: ${unknown.join(', ')}`));
+      const status=errorMessage(form);
+      if(canWrite && !unknown.length){const submit=node('button','btn compact','Сохранить разрешения');submit.type='submit';form.append(submit);submitAction(form,submit,status,async()=>{await mutateIdentity(`communities/${c}/roles/${role.id}/permissions`,'PUT',{scopes:selectedScopes(picker)});if(alive())renderRoles(target,alive);});}
+      else picker.disabled=true;
+      row.append(form);list.append(row);
+    }
+    if(!roles.length)list.append(node('p','muted','Ролей нет.'));
+  }catch(error){if(alive())showError(root,error.message);}
+}
+async function renderAdmins(target,alive) {
+  target.replaceChildren(heading('Администраторы','Отдельные учётные записи платформы. Изменения полномочий немедленно отзывают активные сеансы.'));
+  const root=node('div','stack');target.append(root);
+  if (!permitted('auth:accounts:manage') || (session.principal?.scopes ?? []).some(s=>s.startsWith('community:'))) {
+    showError(root,'Недостаточно глобальных полномочий для управления администраторами.');return;
+  }
+  try {
+    const accounts=await api('data/admin-accounts');if(!alive())return;
+    if(!Array.isArray(accounts))throw new Error('Некорректный ответ API');
+    const add=card('Создать администратора');const form=node('form','identity-form');
+    const email=fieldInput('',320,true);email.type='email';email.autocomplete='off';
+    const password=fieldInput('',512,true);password.type='password';password.minLength=10;password.autocomplete='new-password';
+    const name=fieldInput('',120);const scopes=scopeEditor(['communities:read']);
+    const submit=node('button','btn primary','Создать администратора');submit.type='submit';
+    form.append(formRow('Email',email),formRow('Начальный пароль (не менее 10 символов)',password),formRow('Имя',name),formRow('Scopes (по одному на строку)',scopes));
+    const status=errorMessage(form);form.append(submit);add.append(form);root.append(add);
+    submitAction(form,submit,status,async()=>{
+      await mutateIdentity('admin-accounts','POST',{email:email.value.toLowerCase(),password:password.value,scopes:scopesFrom(scopes.value),...(name.value?{displayName:name.value}:{})});
+      password.value='';if(alive())renderAdmins(target,alive);
+    });
+    const list=card(`Администраторы (${accounts.length})`);root.append(list);
+    for(const account of accounts){
+      const row=node('details','identity-entry');row.append(node('summary','',`${account.displayName||account.email} · ${account.isActive?'Активен':'Отключён'}`));
+      const editor=node('form','identity-form');const displayName=fieldInput(account.displayName??'',120);
+      const roleScopes=scopeEditor(account.scopes ?? []);
+      const active=formSelect([['true','Активен'],['false','Отключён']]);active.value=String(account.isActive);
+      if(account.id===session.account?.id){active.disabled=true;roleScopes.disabled=true;}
+      editor.append(formRow('Имя',displayName),formRow('Scopes',roleScopes),formRow('Статус',active));
+      const status=errorMessage(editor);const submit=node('button','btn compact','Сохранить');submit.type='submit';editor.append(submit);
+      submitAction(editor,submit,status,async()=>{
+        const payload={displayName:displayName.value||null};
+        if(account.id!==session.account?.id){payload.scopes=scopesFrom(roleScopes.value);payload.isActive=active.value==='true';}
+        if(payload.isActive===false && !window.confirm(`Деактивировать администратора ${account.email}?`))return;
+        await mutateIdentity(`admin-accounts/${account.id}`,'PATCH',payload);if(alive())renderAdmins(target,alive);
+      });
+      row.append(editor);list.append(row);
+    }
+  }catch(error){if(alive())showError(root,error.message);}
+}

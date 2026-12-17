@@ -116,10 +116,13 @@ function permittedDataRoute(path) {
   if (path === '/communities') return '/api/communities';
   const community = /^\/communities\/([A-Za-z0-9_-]{1,80})$/.exec(path);
   if (community) return `/api/communities/${community[1]}`;
-  const members = /^\/communities\/([A-Za-z0-9_-]{1,80})\/(users|settings)$/.exec(path);
+  const members = /^\/communities\/([A-Za-z0-9_-]{1,80})\/(users|roles|settings)$/.exec(path);
   if (members) return `/api/communities/${members[1]}/${members[2]}`;
+  const permissions = /^\/communities\/([A-Za-z0-9_-]{1,80})\/roles\/permissions$/.exec(path);
+  if (permissions) return `/api/communities/${permissions[1]}/roles/permissions`;
   if (path === '/health') return '/api/health';
   if (path === '/sessions') return '/api/auth/sessions';
+  if (path === '/admin-accounts') return '/api/auth/admin-accounts';
   if (path === '/system') return '/api/system/report';
   const match = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-accounts$/.exec(path);
   if (match) return `/api/communities/${match[1]}/bot-accounts`;
@@ -169,12 +172,62 @@ function permittedCommunityMutation(path, method, body) {
       (body.language !== undefined && !validLanguage(body.language))) return null;
   return { route: create ? '/api/communities' : `/api/communities/${update[1]}`, method, body };
 }
+// Only explicit account, community user and community role mutations are allowed.
+// IDs and bodies are checked before any call to the upstream Auth/RBAC APIs.
+function permittedIdentityMutation(path, method, body) {
+  const admin = /^\/admin-accounts(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(path);
+  if (admin) {
+    if (!admin[1] && method === 'POST' && exactFields(body, ['email','password','displayName','scopes'], ['email','password','scopes']) &&
+      typeof body.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email) && body.email.length <= 320 &&
+      typeof body.password === 'string' && body.password.length >= 10 && body.password.length <= 512 &&
+      validDisplayName(body.displayName) && validScopes(body.scopes))
+      return { route: '/api/auth/admin-accounts', method, body };
+    if (admin[1] && method === 'PATCH' && exactFields(body, ['displayName','scopes','isActive'], []) && Object.keys(body).length &&
+      validDisplayName(body.displayName, true) && (body.scopes === undefined || validScopes(body.scopes)) &&
+      (body.isActive === undefined || typeof body.isActive === 'boolean'))
+      return { route: `/api/auth/admin-accounts/${admin[1]}`, method, body };
+    return null;
+  }
+  const users = /^\/communities\/([A-Za-z0-9_-]{1,80})\/users(?:\/([A-Za-z0-9_-]{1,80})(?:\/roles(?:\/([A-Za-z0-9_-]{1,80}))?)?)?$/.exec(path);
+  if (users) {
+    const [, c, user, role] = users;
+    const root = `/api/communities/${c}/users`;
+    if (!user && method === 'POST' && exactFields(body, ['provider','externalId','username','displayName','locale'], ['provider','externalId']) &&
+      ['telegram','vk','discord'].includes(body.provider) && stringField(body.externalId,1,120) && stringField(body.username,0,120,true) && (body.displayName === undefined || stringField(body.displayName,0,160)) && stringField(body.locale,2,12,true))
+      return { route: root, method, body };
+    if (user && !role && !path.endsWith('/roles') && method === 'PATCH' && exactFields(body, ['username','displayName','locale'], []) && Object.keys(body).length &&
+      stringField(body.username,0,120,true) && (body.displayName === undefined || stringField(body.displayName,0,160)) && stringField(body.locale,2,12,true))
+      return { route: `${root}/${user}`, method, body };
+    if (user && path.endsWith('/roles') && method === 'POST' && exactFields(body, ['roleId'], ['roleId']) && stringField(body.roleId,1,80))
+      return { route: `${root}/${user}/roles`, method, body };
+    if (user && role && method === 'DELETE' && exactFields(body, [], []))
+      return { route: `${root}/${user}/roles/${role}`, method };
+    return null;
+  }
+  const roles = /^\/communities\/([A-Za-z0-9_-]{1,80})\/roles(?:\/([A-Za-z0-9_-]{1,80})\/permissions)?$/.exec(path);
+  if (roles) {
+    const [, c, role] = roles;
+    if (!role && method === 'POST' && exactFields(body, ['code','title','priority','scopes'], ['code','title','scopes']) &&
+      typeof body.code === 'string' && /^[a-z0-9][a-z0-9:_-]{1,79}$/.test(body.code) &&
+      stringField(body.title,2,120) && (body.priority === undefined || (Number.isInteger(body.priority) && body.priority >= 0 && body.priority <= 10000)) && validScopes(body.scopes, true))
+      return { route: `/api/communities/${c}/roles`, method, body };
+    if (role && method === 'PUT' && exactFields(body,['scopes'],['scopes']) && validScopes(body.scopes,true))
+      return { route: `/api/communities/${c}/roles/${role}/permissions`, method, body };
+  }
+  return null;
+}
+function validDisplayName(value, nullable = false) { return value === undefined || (nullable && value === null) || stringField(value, 1, 120); }
+function stringField(value, min, max, optional = false) { return (optional && value === undefined) || (typeof value === 'string' && value.length >= min && value.length <= max); }
+function validScopes(value, mayEmpty = false) {
+  return Array.isArray(value) && value.length <= 256 && (mayEmpty || value.length > 0) &&
+    value.every(scope => typeof scope === 'string' && scope.length > 0 && scope.length <= 120 && scope === scope.trim());
+}
 function validToken(value) { return typeof value === 'string' && value.length >= 8 && value.length <= 2048 && !/[\s\x00-\x1f\x7f]/.test(value); }
 function exactFields(body, fields, required) {
   return body !== null && typeof body === 'object' && !Array.isArray(body) &&
     Object.keys(body).every(key => fields.includes(key)) && required.every(key => Object.hasOwn(body, key));
 }
-const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/sessions', '/console/profile']);
+const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile']);
 const allowedAssets = new Set(['/console/app.js', '/console/styles.css']);
 async function serveStatic(response, pathname) {
   const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
@@ -203,7 +256,7 @@ export function createConsoleHandler(env = process.env) {
     const pathname = url.pathname;
     if (pathname === '/') { response.writeHead(302, { location: '/console/', 'cache-control': 'no-store' }); response.end(); return; }
     if (!pathname.startsWith('/console/')) return fail(response, 404, 'Not found');
-    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST' && request.method !== 'PATCH') return fail(response, 405, 'Method not allowed');
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST' && request.method !== 'PATCH' && request.method !== 'PUT' && request.method !== 'DELETE') return fail(response, 405, 'Method not allowed');
     if (!pathname.startsWith('/console/api/')) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return fail(response, 405, 'Method not allowed');
       return serveStatic(response, pathname);
@@ -211,7 +264,7 @@ export function createConsoleHandler(env = process.env) {
     if (request.method === 'HEAD') return fail(response, 405, 'Method not allowed');
     const jar = cookies(request);
     try {
-      if (request.method === 'POST' || request.method === 'PATCH') {
+      if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
         if (request.headers.origin !== config.origin || request.headers['sec-fetch-site'] === 'cross-site') return fail(response, 403, 'Origin denied');
       }
       if (pathname === '/console/api/session/login' && request.method === 'POST') {
@@ -239,6 +292,30 @@ export function createConsoleHandler(env = process.env) {
         if (!result) return fail(response, 401, 'Not authenticated');
         if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
         return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
+      }
+      if (pathname.startsWith('/console/api/identity/') && ['POST','PATCH','PUT','DELETE'].includes(request.method)) {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const body = request.method === 'DELETE' ? {} : await readJson(request);
+        const mutation = permittedIdentityMutation(pathname.slice('/console/api/identity'.length), request.method, body);
+        if (!mutation) return fail(response, 400, 'Invalid identity operation');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, mutation.route, mutation.method, mutation.body, auth.accessToken);
+        return send(response, result.status, result.data);
+      }
+      if (pathname.startsWith('/console/api/sessions/') && request.method === 'POST') {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const match = /^\/console\/api\/sessions\/([A-Za-z0-9_-]{1,80})\/revoke$/.exec(pathname);
+        const body = await readJson(request);
+        if (!match || !exactFields(body, [], [])) return fail(response, 400, 'Invalid session operation');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, `/api/auth/sessions/${match[1]}/revoke`, 'POST', {}, auth.accessToken);
+        return send(response, result.status, result.data);
       }
       if (pathname.startsWith('/console/api/communities/') && ['POST', 'PATCH'].includes(request.method)) {
         if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');

@@ -41,3 +41,17 @@ export function canDelegateApiKeyScopes(actorScopes: readonly string[], requeste
 export function isCommunityRoleScope(scope: string): boolean {
   return canDelegateRoleScopes(['*'], [scope]);
 }
+
+
+/** An administrator cannot mint a broader platform identity or escape a community grant. */
+export function canDelegateAdminScopes(actorScopes: readonly string[], requestedScopes: readonly string[]): boolean {
+  if (!requestedScopes.length || !requestedScopes.every((scope) =>
+    scope.length > 0 && scope.length <= 120 && scope === scope.trim())) return false;
+  const actorGrants = grantedCommunityIds(actorScopes);
+  const targetGrants = grantedCommunityIds(requestedScopes);
+  if (actorGrants !== null) {
+    if (targetGrants === null || !targetGrants.every((id) => actorGrants.includes(id))) return false;
+    if (requestedScopes.includes('platform:global') || requestedScopes.includes('*')) return false;
+  }
+  return actorScopes.includes('*') || requestedScopes.every((scope) => actorScopes.includes(scope));
+}

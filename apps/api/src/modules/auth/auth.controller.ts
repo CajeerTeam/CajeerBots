@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { permissions } from '@cajeerbots/security';
 import { parseBody } from '../shared/zod.js';
 import { CurrentPrincipal } from '../shared/auth-context.js';
@@ -10,6 +10,8 @@ import {
   changePasswordSchema,
   confirmTwoFactorSchema,
   createApiKeySchema,
+  createAdminAccountSchema,
+  updateAdminAccountSchema,
   disableTwoFactorSchema,
   issueTokenSchema,
   loginSchema,
@@ -59,6 +61,20 @@ export class AuthController {
   @RequireScopes(permissions.authAccountsManage)
   listAdminAccounts() {
     return this.auth.listAdminAccounts();
+  }
+
+  @Post('admin-accounts')
+  @UseGuards(ScopedAuthGuard)
+  @RequireScopes(permissions.authAccountsManage)
+  createAdminAccount(@Body() body: unknown, @CurrentPrincipal() principal: Principal) {
+    return this.auth.createAdminAccount(parseBody(createAdminAccountSchema, body), principal);
+  }
+
+  @Patch('admin-accounts/:id')
+  @UseGuards(ScopedAuthGuard)
+  @RequireScopes(permissions.authAccountsManage)
+  updateAdminAccount(@Param('id') id: string, @Body() body: unknown, @CurrentPrincipal() principal: Principal) {
+    return this.auth.updateAdminAccount(id, parseBody(updateAdminAccountSchema, body), principal);
   }
 
   @Post('password/change')

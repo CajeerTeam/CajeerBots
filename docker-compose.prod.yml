@@ -1,5 +1,5 @@
 x-app: &app
-  image: ${CAJEER_IMAGE:-cajeerbots:1.0.10}
+  image: ${CAJEER_IMAGE:-cajeerbots:1.0.11}
   build:
     context: .
     dockerfile: docker/api.Dockerfile
@@ -69,9 +69,9 @@ services:
       retries: 12
       start_period: 15s
   console:
-    # Opt-in during mixed-version upgrade rehearsals; enable explicitly for 1.0.10 deployments.
+    # Opt-in during mixed-version upgrade rehearsals; enable explicitly for 1.0.11 deployments.
     profiles: [console]
-    image: ${CAJEER_IMAGE:-cajeerbots:1.0.10}
+    image: ${CAJEER_IMAGE:-cajeerbots:1.0.11}
     build:
       context: .
       dockerfile: docker/api.Dockerfile

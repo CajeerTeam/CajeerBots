@@ -25,7 +25,7 @@ export function securityCommand(): Command {
     }));
 
   command.command('audit:run')
-    .option('--version <version>', 'release version', '1.0.10')
+    .option('--version <version>', 'release version', '1.0.11')
     .option('--channel <channel>', 'release channel', 'stable')
     .option('--trigger <trigger>', 'trigger name', 'cli')
     .option('--no-persist', 'do not persist audit run/findings')

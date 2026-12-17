@@ -7,7 +7,7 @@ import { CommunitiesService } from './communities.service.js';
 
 // Real PostgreSQL acceptance: create/update, unique constraint, audit persistence
 // and community-grant filtering. Run in isolated CI database after migrations.
-describe('1.0.10 Community Management: PostgreSQL acceptance', () => {
+describe('1.0.11 Community Management: PostgreSQL acceptance', () => {
   const prisma = new PrismaService();
   const service = new CommunitiesService(prisma);
   const actor: Principal = { id: 'community-management-e2e', type: 'system', scopes: ['*'] };

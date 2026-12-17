@@ -4,6 +4,7 @@ import { PrismaService } from '@cajeerbots/db';
 import {
   createApiToken,
   canDelegateApiKeyScopes,
+  canDelegateAdminScopes,
   grantedCommunityIds,
   createOtpAuthUri,
   createRecoveryCodes,
@@ -144,6 +145,54 @@ export class AuthService {
 
   async listAdminAccounts() {
     return this.prisma.adminAccount.findMany({ orderBy: { createdAt: 'desc' }, select: adminAccountSelect() });
+  }
+
+  async createAdminAccount(input: { email: string; password: string; displayName?: string; scopes: string[] }, actor: Principal) {
+    if (!canDelegateAdminScopes(actor.scopes, input.scopes)) throw new ForbiddenException('Нельзя создавать администратора с недоступными полномочиями');
+    const passwordHash = await hashPasswordAsync(input.password, { pepper: passwordPepper() });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const account = await tx.adminAccount.create({
+          data: { email: input.email, passwordHash, displayName: input.displayName, scopes: normalizeScopes(input.scopes) },
+          select: adminAccountSelect(),
+        });
+        await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'auth.admin.create', resource: 'admin_account', resourceId: account.id, metadata: { scopes: account.scopes } as never } });
+        return sanitizeAdminAccount(account);
+      });
+    } catch (error) {
+      if (isUniqueError(error)) throw new ConflictException('Администратор с таким email уже существует');
+      throw error;
+    }
+  }
+
+  async updateAdminAccount(id: string, input: { displayName?: string | null; scopes?: string[]; isActive?: boolean }, actor: Principal) {
+    // Account mutation affects active sessions immediately: ScopedAuthGuard reads current
+    // account scopes and isActive from the DB, and changed sessions are revoked.
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.adminAccount.findUnique({ where: { id }, select: adminAccountSelect() });
+      if (!existing) throw new NotFoundException('Администратор не найден');
+      if (!canDelegateAdminScopes(actor.scopes, existing.scopes)) throw new ForbiddenException('Недостаточно прав для изменения этого администратора');
+      if (input.scopes && !canDelegateAdminScopes(actor.scopes, input.scopes)) throw new ForbiddenException('Нельзя выдавать полномочия выше своих');
+      if (actor.id === id && (input.scopes !== undefined || input.isActive === false)) {
+        throw new ForbiddenException('Нельзя менять собственные полномочия или деактивировать собственную учётную запись');
+      }
+      if (input.isActive === false && existing.isActive && existing.scopes.includes('*')) {
+        const roots = await tx.adminAccount.count({ where: { isActive: true, scopes: { has: '*' } } });
+        if (roots <= 1) throw new ConflictException('Нельзя деактивировать последнего активного глобального администратора');
+      }
+      if (input.scopes && existing.isActive && existing.scopes.includes('*') && !input.scopes.includes('*')) {
+        const roots = await tx.adminAccount.count({ where: { isActive: true, scopes: { has: '*' } } });
+        if (roots <= 1) throw new ConflictException('Нельзя лишать прав последнего активного глобального администратора');
+      }
+      const account = await tx.adminAccount.update({
+        where: { id },
+        data: { ...(input.displayName !== undefined ? { displayName: input.displayName } : {}), ...(input.scopes ? { scopes: normalizeScopes(input.scopes) } : {}), ...(input.isActive !== undefined ? { isActive: input.isActive } : {}) },
+        select: adminAccountSelect(),
+      });
+      if (input.scopes || input.isActive === false) await tx.adminSession.updateMany({ where: { accountId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'auth.admin.update', resource: 'admin_account', resourceId: id, metadata: { fields: Object.keys(input), ...(input.scopes ? { scopes: account.scopes } : {}) } as never } });
+      return sanitizeAdminAccount(account);
+    }, { isolationLevel: 'Serializable' });
   }
 
   async listSessions(principal: Principal) {
@@ -338,4 +387,8 @@ function accessTtlSeconds(): number {
 
 function refreshTtlSeconds(): number {
   return Number(process.env.JWT_REFRESH_TTL_SECONDS ?? DEFAULT_REFRESH_TTL_SECONDS);
+}
+
+function isUniqueError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'P2002';
 }
