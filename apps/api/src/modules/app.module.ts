@@ -67,6 +67,8 @@ import { IntegrationTestsController } from './integration-tests/integration-test
 import { IntegrationTestsService } from './integration-tests/integration-tests.service.js';
 import { ReleaseCandidateController } from './release-candidate/release-candidate.controller.js';
 import { ReleaseCandidateService } from './release-candidate/release-candidate.service.js';
+import { AiController } from './ai/ai.controller.js';
+import { AiService } from './ai/ai.service.js';
 
 @Module({
   controllers: [
@@ -106,6 +108,7 @@ import { ReleaseCandidateService } from './release-candidate/release-candidate.s
     ReleaseGatesController,
     IntegrationTestsController,
     ReleaseCandidateController,
+    AiController,
   ],
   providers: [
     PrismaService,
@@ -141,6 +144,7 @@ import { ReleaseCandidateService } from './release-candidate/release-candidate.s
     ReleaseGatesService,
     IntegrationTestsService,
     ReleaseCandidateService,
+    AiService,
   ],
 })
 export class AppModule {}

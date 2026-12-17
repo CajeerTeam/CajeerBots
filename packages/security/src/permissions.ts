@@ -79,6 +79,9 @@ export const permissions = {
   secretsWrite: 'secrets:write',
   secretsReveal: 'secrets:reveal',
 
+  aiUse: 'ai:use',
+  aiManage: 'ai:manage',
+
   configRead: 'config:read',
 
   importExportRead: 'import_export:read',
@@ -189,6 +192,8 @@ export const permissionDescriptions: Record<PermissionScope, string> = {
   [permissions.secretsRead]: 'Чтение метаданных encrypted secrets.',
   [permissions.secretsWrite]: 'Создание, обновление, ротация и удаление encrypted secrets.',
   [permissions.secretsReveal]: 'Расшифровка значения secret для runtime/CLI диагностики.',
+  [permissions.aiUse]: 'Вызов OpenAI API и просмотр собственной статистики использования.',
+  [permissions.aiManage]: 'Выбор разрешённой модели и запуск платной проверки OpenAI API.',
   [permissions.configRead]: 'Чтение runtime-конфигурации и результата config validation.',
   [permissions.importExportRead]: 'Экспорт настроек, ролей, пользователей и шаблонов community.',
   [permissions.importExportWrite]: 'Импорт настроек, ролей, пользователей и шаблонов community.',

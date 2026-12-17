@@ -9,7 +9,7 @@ const listen = server => new Promise(resolve => server.listen(0,'127.0.0.1',()=>
 const close = server => new Promise(resolve => {server.close(resolve);server.closeAllConnections();});
 const json = (res,status,payload) => {res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(payload));};
 
-test('1.1.0: real Console HTTP acceptance performs transactional create, RBAC, cookie, CSRF, audit and logout flows', async t => {
+test('1.1.1: real Console HTTP acceptance performs transactional create, RBAC, cookie, CSRF, audit and logout flows', async t => {
   const build=spawnSync(process.execPath,['scripts/build.mjs'],{cwd:new URL('../apps/console/',import.meta.url),encoding:'utf8'});
   assert.equal(build.status,0,build.stderr);
   const state={loggedIn:false,revoked:false,created:null,requested:[]};
@@ -40,7 +40,7 @@ test('1.1.0: real Console HTTP acceptance performs transactional create, RBAC, c
   assert(state.requested.includes('/api/audit'));
 });
 
-test('1.1.0: acceptance refuses to run without HTTPS origin or bootstrap token', async()=>{
+test('1.1.1: acceptance refuses to run without HTTPS origin or bootstrap token', async()=>{
   await assert.rejects(verifyLiveConsole({publicOrigin:'http://evil.example',adminToken:'secret-secret-secret',id:'00000001'}),/HTTPS public origin/);
   await assert.rejects(verifyLiveConsole({publicOrigin:'https://bots.example.org',adminToken:'short',id:'00000001'}),/Bootstrap token missing/);
 });

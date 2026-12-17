@@ -654,6 +654,37 @@ model EventDeadLetter {
   @@map("event_dead_letters")
 }
 
+// Credentials are stored in the existing encrypted Secrets table, never here.
+model AiConfiguration {
+  id        String   @id
+  model     String
+  updatedAt DateTime @updatedAt
+
+  @@map("ai_configurations")
+}
+
+// Token usage/operational metadata only: no prompts, responses or API keys.
+model AiRequest {
+  id                String   @id @default(cuid())
+  actorId           String
+  actorType         String
+  model             String
+  status            String
+  responseId        String?
+  providerRequestId String?
+  inputTokens       Int      @default(0)
+  outputTokens      Int      @default(0)
+  cachedInputTokens Int      @default(0)
+  totalTokens       Int      @default(0)
+  latencyMs         Int
+  errorCode         String?
+  createdAt         DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([status, createdAt])
+  @@map("ai_requests")
+}
+
 model Secret {
   id          String          @id @default(cuid())
   key         String          @unique

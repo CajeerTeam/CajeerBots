@@ -69,7 +69,7 @@ async function openBrowser(url, t) {
   return { evaluate, until };
 }
 
-test('1.1.0: real Chromium login, authorized navigation, escaped data, forbidden mutation and logout', {timeout: 45000}, async t => {
+test('1.1.1: real Chromium login, authorized navigation, escaped data, forbidden mutation and logout', {timeout: 45000}, async t => {
   const built=spawnSync(process.execPath,['scripts/build.mjs'],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
   assert.equal(built.status,0,built.stderr);
   const audit=[];
@@ -88,7 +88,7 @@ test('1.1.0: real Chromium login, authorized navigation, escaped data, forbidden
     if (req.url==='/api/communities/com1/bot-accounts')return json(res,200,[{id:'b1',provider:'telegram',username:'QA Bot',isActive:true}]);
     if (req.url==='/api/communities/com1/bot-runtime/status')return json(res,200,[{accountId:'b1',status:'running',stale:false}]);
     if (req.url==='/api/health')return json(res,200,{status:'ok',checks:{database:{status:'ok'}}});
-    if (req.url==='/api/system/report')return json(res,200,{version:'1.1.0'});
+    if (req.url==='/api/system/report')return json(res,200,{version:'1.1.1'});
     if (req.url==='/api/observability/summary')return json(res,200,{activeAlertRules:0});
     if (req.url==='/api/observability/incidents')return json(res,200,[]);
     if (req.url==='/api/auth/sessions')return json(res,200,[]);
@@ -100,7 +100,7 @@ test('1.1.0: real Chromium login, authorized navigation, escaped data, forbidden
   const {evaluate,until}=await openBrowser(origin+'/console/',t);
   await evaluate(`(() => {document.querySelector('input[name=email]').value='qa@example.org'; document.querySelector('input[name=password]').value='safe-browser-password'; document.querySelector('form').requestSubmit();})()`);
   await until('location.pathname === "/console/overview" && document.body.innerText.includes("Обзор платформы")','authenticated dashboard');
-  await until('document.body.innerText.includes("1.1.0")','real version from upstream');
+  await until('document.body.innerText.includes("1.1.1")','real version from upstream');
   assert.equal(await evaluate('document.cookie.includes("cajeer_console")'),false,'Tokens must remain HttpOnly');
   await evaluate(`document.querySelector('a[href="/console/communities"]').click()`);
   await until('document.body.innerText.includes("<img src=x onerror=alert(1)>")','community text rendered');

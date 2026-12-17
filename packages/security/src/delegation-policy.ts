@@ -1,7 +1,7 @@
 // Platform-wide permissions cannot be injected into community roles, even by a
 // wildcard principal. Community roles are not administrative API credentials.
 const platformOnlyPrefixes = [
-  'auth:', 'secrets:', 'security:', 'security_audit:', 'system:', 'audit:',
+  'auth:', 'ai:', 'secrets:', 'security:', 'security_audit:', 'system:', 'audit:',
   'config:', 'deployment:', 'release_gates:', 'release_candidate:',
   'integration_tests:', 'import_export:', 'backups:', 'observability:',
   'contracts:', 'docs:', 'updates:', 'registry:', 'storage:', 'devtools:',

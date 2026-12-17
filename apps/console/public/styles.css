@@ -51,3 +51,6 @@
 @media (max-width:740px){.sidebar{position:relative;z-index:1}.sidebar nav{display:flex;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin;padding-bottom:5px}.nav-link{white-space:nowrap;flex-shrink:0}.topbar{flex-wrap:wrap;height:auto;min-height:60px;padding:12px 14px}.breadcrumb{width:100%;margin-right:0}.content{padding:18px 12px 40px}.card{padding:16px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.summary-strip{grid-template-columns:1fr 1fr}.explorer-tools{flex-direction:column;align-items:stretch}.explorer-search,.explorer-select{width:100%;flex:0 0 auto;min-width:0}.explorer-pagination{gap:9px}}
 @media (max-width:390px){.metrics,.summary-strip{grid-template-columns:1fr}.identity{max-width:110px}.btn.compact{font-size:11px;padding:7px}.list-row{flex-wrap:wrap}}
 @media (prefers-reduced-motion:no-preference){.btn,.nav-link{transition:background-color .15s ease,border-color .15s ease}}
+
+/* AI response: preserve code samples safely via textContent. */
+.ai-response { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }

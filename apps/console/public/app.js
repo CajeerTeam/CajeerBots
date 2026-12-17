@@ -1,7 +1,7 @@
 import { mountExplorer, clearExplorerState } from './explorer.js';
 const base = '/console';
 const app = document.querySelector('#app');
-const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', settings: 'Настройки', secrets: 'Секреты', diagnostics: 'Диагностика', profile: 'Профиль' });
+const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', settings: 'Настройки', secrets: 'Секреты', diagnostics: 'Диагностика', ai: 'AI Assistant', profile: 'Профиль' });
 let session = null;
 let communityId = null;
 let requestCounter = 0;
@@ -102,7 +102,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.1.0'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.1.1'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact')); 
@@ -120,6 +120,7 @@ function renderShell(route) {
   else if (route === 'settings') renderSettings(content, alive);
   else if (route === 'secrets') renderSecrets(content, alive);
   else if (route === 'diagnostics') renderDiagnostics(content, alive);
+  else if (route === 'ai') renderAi(content, alive);
   else renderProfile(content);
 }
 async function renderOverview(target, alive) {
@@ -564,7 +565,7 @@ init();
 
 
 
-// Users & Permissions (1.1.0): all data and mutations come from the existing
+// Users & Permissions (1.1.1): all data and mutations come from the existing
 // community User/Role APIs and the administrative account API, not local fixtures.
 async function mutateIdentity(path, method, data = {}) {
   const current = await api('session');
@@ -783,7 +784,7 @@ async function renderAdmins(target,alive) {
 }
 
 
-// Settings & Operations 1.1.0. All mutations use a CSRF-bound console route;
+// Settings & Operations 1.1.1. All mutations use a CSRF-bound console route;
 // the API's ScopedAuthGuard remains authoritative for tenant and permission checks.
 async function mutateOperations(path, method, data = {}) {
   const current = await api('session');
@@ -987,4 +988,63 @@ async function renderDiagnostics(target, alive) {
     },'btn primary'));
     root.prepend(controls);
   }
+}
+
+
+// OpenAI Integration 1.1.1: one-shot Responses API calls only (persistent chats arrive in 1.1.2).
+async function mutateAi(path, method, data = {}) {
+  const current = await api('session');
+  return api(`ai/${path}`, { method, csrf: current.csrfToken, body: JSON.stringify(data) });
+}
+async function renderAi(target, alive) {
+  target.replaceChildren(heading('OpenAI API', 'Серверная интеграция Responses API. Промпты отправляются OpenAI и не записываются в журнал CajeerBots.'));
+  const root = node('div', 'stack'); target.append(root);
+  if (!permitted('ai:use')) { showError(root, 'Нет разрешения ai:use.'); return; }
+  try {
+    const [config, usage] = await Promise.all([api('data/ai/config'), api('data/ai/usage')]);
+    if (!alive()) return;
+    const status = card('Подключение');
+    status.append(detail('Состояние', config.enabled ? 'API key настроен' : 'API key не настроен'),
+      detail('Модель', config.model), detail('Источник ключа', config.credentialSource === 'encrypted_secret' ? 'Зашифрованный Secret' : config.credentialSource === 'environment' ? 'Переменная окружения' : 'Не настроено'));
+    if (!config.enabled) status.append(node('p', 'notice', 'Добавьте секрет openai.api_key в разделе «Секреты», либо настройте OPENAI_API_KEY на API-сервере.'));
+    root.append(status);
+    if (permitted('ai:manage')) {
+      const modelCard = card('Модель'); const form = node('form', 'operations-form');
+      const selection = formSelect((config.allowedModels ?? []).map(name => [name, name])); selection.value = config.model;
+      const submit = node('button', 'btn primary compact', 'Применить'); submit.type = 'submit';
+      const output = node('p', 'form-error'); output.setAttribute('role','status');
+      form.append(formRow('Разрешённая модель', selection), submit, output);
+      form.addEventListener('submit', async e => { e.preventDefault(); submit.disabled = true; output.textContent = '';
+        try { await mutateAi('config','PUT',{model:selection.value}); if (alive()) renderAi(target,alive); }
+        catch(err) {output.textContent=err.message;} finally {submit.disabled=false;}
+      });
+      modelCard.append(form, node('p','muted small-text','Список моделей ограничен OPENAI_ALLOWED_MODELS на сервере.'));
+      const testStatus = node('p','form-error'); testStatus.setAttribute('role','status');
+      modelCard.append(button('Проверить API реальным запросом',async()=>{
+        testStatus.textContent='Проверка…';
+        try { const result=await mutateAi('test','POST',{}); if(alive())testStatus.textContent=`Ответ OpenAI: ${result.text} (${result.usage?.totalTokens ?? 0} токенов)`; }
+        catch(err){ if(alive())testStatus.textContent=err.message; }
+      },'btn outline compact'),testStatus);
+      root.append(modelCard);
+    }
+    const usageCard = card('Использование за последние 30 дней');
+    usageCard.append(detail('Запросов',usage.requests),detail('Успешных',usage.completed),detail('Входные токены',usage.tokens?.input),detail('Выходные токены',usage.tokens?.output));
+    root.append(usageCard);
+    const preview = card('Одноразовый запрос');
+    const form = node('form','operations-form'); const input = operationsTextArea('',5);input.maxLength=8000;input.required=true;
+    const submit = node('button','btn primary','Отправить OpenAI'); submit.type='submit';
+    const result = node('pre','ai-response');result.setAttribute('aria-live','polite');
+    const error = node('p','form-error');error.setAttribute('role','alert');
+    form.append(formRow('Текст запроса',input),submit,error,result);
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();submit.disabled=true;error.textContent='';result.textContent='Ожидание ответа…';
+      try {const response=await mutateAi('responses','POST',{input:input.value,maxOutputTokens:512});
+        if(alive())result.textContent=`${response.text}
+
+Модель: ${response.model} · Токенов: ${response.usage?.totalTokens ?? 0}`;
+      }catch(err){if(alive()){error.textContent=err.message;result.textContent='';}}
+      finally{submit.disabled=false;}
+    });
+    preview.append(form);root.append(preview);
+  } catch(error) {if(alive())showError(root,error.message);}
 }

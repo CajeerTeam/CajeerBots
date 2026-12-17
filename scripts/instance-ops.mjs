@@ -13,7 +13,7 @@ import { capacitySql, pilotLimits, verifyCapacitySql, evaluatePilot, waitForPilo
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = ['database.dump', 'redis.tar', 'storage.tar', 'extensions.tar', 'env.production'];
 const services = ['api', 'bot-runtime', 'worker', 'migrate'];
-const consoleVersion = '1.1.0';
+const consoleVersion = '1.1.1';
 export const productionServices = (version) => version === consoleVersion ? ['api', 'bot-runtime', 'worker', 'console'] : ['api', 'bot-runtime', 'worker'];
 const timeout = 30 * 60 * 1000;
 function assert(condition, message) { if (!condition) throw new Error(message); }
@@ -244,7 +244,7 @@ async function deployPilot(project, envFile, bundle, publicKeyFile, communities,
     if (upgrade) {
       safeDestination(upgrade.destination);
       old = compose(project,envFile,upgrade.oldImage);
-      assert(ga ? ['1.0.6','1.0.7','1.0.8','1.0.9','1.0.10','1.0.11','1.0.12','1.0.13','1.0.14'].includes(currentImage(old,config(old)).version) : ['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5','1.0.6'].includes(currentImage(old,config(old)).version),ga ? 'GA upgrade requires a running 1.0.6–1.0.14 instance' : 'Pilot upgrade requires a running RC6 or 1.0.0–1.0.6 instance');
+      assert(ga ? ['1.0.6','1.0.7','1.0.8','1.0.9','1.0.10','1.0.11','1.0.12','1.0.13','1.0.14','1.1.0'].includes(currentImage(old,config(old)).version) : ['1.0.0-rc.6','1.0.0','1.0.1','1.0.2','1.0.3','1.0.4','1.0.5','1.0.6'].includes(currentImage(old,config(old)).version),ga ? 'GA upgrade requires a running 1.0.6–1.1.0 instance' : 'Pilot upgrade requires a running RC6 or 1.0.0–1.0.6 instance');
       const count = old(['exec','-T','postgres','sh','-ec','exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"','pilot',`SELECT (SELECT count(*) FROM communities)::text || ',' || (SELECT count(*) FROM bot_accounts)::text`],{capture:true}).split(',').map(Number);
       assert(count.length===2 && count.every(Number.isSafeInteger) && (ga || (count[0]<=limits.maxCommunities && count[1]<=limits.maxBotAccounts)),'Current instance exceeds pilot limits');
     } else if (resume) {

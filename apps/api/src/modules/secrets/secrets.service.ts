@@ -9,6 +9,15 @@ const secretMetadata = (key: string, reason?: string) => ({ key, ...(reason ? { 
 export class SecretsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  // Server-side integration only. Never expose this resolver from a controller or Console proxy.
+  async resolveIntegrationSecret(key: string): Promise<string | null> {
+    const secret = await this.prisma.secret.findUnique({
+      where: { key }, select: { algorithm: true, ciphertext: true, iv: true, authTag: true },
+    });
+    if (!secret) return null;
+    return this.decrypt({ algorithm: secret.algorithm as 'aes-256-gcm', ciphertext: secret.ciphertext, iv: secret.iv, authTag: secret.authTag });
+  }
+
   async list() {
     const secrets = await this.prisma.secret.findMany({
       orderBy: { key: 'asc' }, select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },

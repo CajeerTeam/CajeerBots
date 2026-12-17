@@ -124,6 +124,8 @@ function permittedDataRoute(path) {
   if (path === '/sessions') return '/api/auth/sessions';
   if (path === '/admin-accounts') return '/api/auth/admin-accounts';
   if (path === '/secrets') return '/api/secrets';
+  if (path === '/ai/config') return '/api/ai/config';
+  if (path === '/ai/usage') return '/api/ai/usage';
   if (path === '/observability/summary') return '/api/observability/summary';
   if (path === '/observability/incidents') return '/api/observability/incidents';
   if (path === '/observability/probes') return '/api/observability/probes';
@@ -264,12 +266,30 @@ function permittedOperationsMutation(path, method, body) {
   }
   return null;
 }
+// Closed, strictly validated AI operations; never accept an arbitrary upstream path.
+function permittedAiMutation(path, method, body) {
+  if (path === '/config' && method === 'PUT' && exactFields(body, ['model'], ['model']) &&
+      typeof body.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{1,100}$/.test(body.model)) {
+    return { route: '/api/ai/config', method, body };
+  }
+  if (path === '/test' && method === 'POST' && exactFields(body, [], [])) {
+    return { route: '/api/ai/test', method, body: {} };
+  }
+  if (path === '/responses' && method === 'POST' && exactFields(body, ['input','model','maxOutputTokens'], ['input']) &&
+      typeof body.input === 'string' && body.input.trim().length > 0 && body.input.length <= 8000 &&
+      (body.model === undefined || (typeof body.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{1,100}$/.test(body.model))) &&
+      (body.maxOutputTokens === undefined || (Number.isInteger(body.maxOutputTokens) && body.maxOutputTokens >= 16 && body.maxOutputTokens <= 2048))) {
+    return { route: '/api/ai/responses', method, body };
+  }
+  return null;
+}
+
 function serializedJsonFits(value, size) {
   try { const json = JSON.stringify(value); return json !== undefined && Buffer.byteLength(json) <= size; }
   catch { return false; }
 }
 
-const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile', '/console/settings', '/console/secrets', '/console/diagnostics']);
+const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile', '/console/settings', '/console/secrets', '/console/diagnostics', '/console/ai']);
 const allowedAssets = new Set(['/console/app.js', '/console/explorer.js', '/console/styles.css']);
 async function serveStatic(response, pathname) {
   const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
@@ -350,6 +370,18 @@ export function createConsoleHandler(env = process.env) {
         if (!result) return fail(response, 401, 'Not authenticated');
         if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
         return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
+      }
+      if (pathname.startsWith('/console/api/ai/') && ['POST','PUT'].includes(request.method)) {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const body = await readJson(request);
+        const mutation = permittedAiMutation(pathname.slice('/console/api/ai'.length), request.method, body);
+        if (!mutation) return fail(response, 400, 'Invalid AI operation');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, mutation.route, mutation.method, mutation.body, auth.accessToken, 55000);
+        return send(response, result.status, result.data);
       }
       if (pathname.startsWith('/console/api/operations/') && ['POST','PUT'].includes(request.method)) {
         if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');

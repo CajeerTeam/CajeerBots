@@ -1,19 +1,19 @@
-# CajeerBots Roadmap — Production GA & Management Console
-
-Текущая версия исходников: **1.1.0**. Код Production GA и Management Console подготовлен; статус публичного релиза подтверждается только после успешных обязательных CI, Chromium, PostgreSQL и Docker rehearsal с подписанными артефактами и эксплуатационными испытаниями. Один ZIP-патч сам по себе не подтверждает GA.
+# CajeerBots Roadmap — AI Assistant (1.1.0 → 1.2.0)
 
 | Версия | Этап | Результат |
 |---|---|---|
-| 1.0.7 | Production GA infrastructure | Подписанные артефакты и GA cutover |
-| 1.0.8 | Console Core | Сессии, 2FA, навигация, CSRF |
-| 1.0.9 | Bot Management | Telegram/VK/Discord, encrypted credentials, lifecycle |
-| 1.0.10 | Community Management | Создание, редактирование, tenant isolation |
-| 1.0.11 | Users & Permissions | Администраторы, пользователи, роли и сессии |
-| 1.0.12 | Settings & Operations | Настройки, секреты, аудит, диагностика |
-| 1.0.13 | Console Experience | Dashboard, поиск, фильтры, UX |
-| 1.0.14 | Management Console Acceptance | HTTP/Chromium и PostgreSQL acceptance в rehearsal |
-| **1.1.0** | **Production GA & Management Console** | **Managed Console lifecycle, live readiness и обязательный GA release gate** |
+| 1.1.0 | Production GA & Management Console | Исходная версия с веб-панелью |
+| **1.1.1** | **OpenAI Integration** | **Responses API, зашифрованный ключ, allowlist моделей, тест подключения, учёт токенов** |
+| 1.1.2 | AI Conversations | Сессии чата, история и streaming |
+| 1.1.3 | Project Context & Knowledge | Проектная документация и RAG |
+| 1.1.4 | Administrator AI Assistant | Диагностика, разрешённые системные инструменты |
+| 1.1.5 | Developer AI Assistant | SDK, API, код и документация |
+| 1.1.6 | AI Security & Governance | Tenant isolation, бюджеты, quotas, redaction |
+| 1.1.7 | AI Reliability & Observability | Отказоустойчивость, метрики, мониторинг |
+| 1.2.0-beta.1 | AI Integration | Сквозная интеграция подсистем |
+| 1.2.0-rc.1 | AI Acceptance | E2E, security, Docker rehearsal |
+| 1.2.0 | AI Assistant GA | Проверенный подписанный production-релиз |
 
-Текущая Console выполняет поиск и пагинацию над ограниченными серверным RBAC наборами записей в браузере; для крупных объёмов потребуется отдельная серверная пагинация. Релиз 1.1.0 не вводит неподтверждённое SLA/производительность, а предоставляет исполняемые gate-проверки.
+**1.1.1** содержит рабочие одноразовые вызовы Responses API, но не заявляет историю диалогов/инструменты, которые планируются отдельно. Подтверждение production-готовности требует полных CI, PostgreSQL, Docker и реального контролируемого запроса с OpenAI API key.
 
-См. [RELEASE_VALIDATION_1.1.0.md](RELEASE_VALIDATION_1.1.0.md).
+См. [RELEASE_VALIDATION_1.1.1.md](RELEASE_VALIDATION_1.1.1.md).

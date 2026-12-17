@@ -1,3 +1,13 @@
+## [1.1.1] — OpenAI Integration (2026-12-18)
+
+- Working server-side OpenAI Responses API integration using built-in fetch (no new dependency or lockfile changes), strict HTTPS endpoint, bounded output/input, timeout and sanitized provider errors.
+- Encrypted credential resolver through existing Secret `openai.api_key` and optional API-only environment fallback. OpenAI key is never returned by AI routes or Console.
+- New `ai:use`/`ai:manage` permissions, model allowlist and audited PostgreSQL-backed model selection.
+- Real response generation, paid connection check, PostgreSQL-serialized per-actor quota and 30-day usage totals. Token usage and failures stored without prompts or response text.
+- Authenticated, CSRF-protected Console OpenAI page for model selection, live connection checks and one-shot requests.
+- Expanded CI tests for provider HTTP, Console authorization and release safety; PostgreSQL migration and exact 1.1.0 upgrade rehearsal.
+- Source patch requires full CI, PostgreSQL/Docker rehearsal and a live OpenAI test before production certification.
+
 ## [1.1.0] — Production GA & Management Console (release candidate source)
 
 - Production GA managed deployments now bring up and verify the actual Console process alongside API, Bot Runtime and Worker, and stop it during maintenance, backup, pause, or failed updates.

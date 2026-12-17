@@ -8,7 +8,7 @@ import { productionServices } from './instance-ops.mjs';
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)));
 const close = server => new Promise(resolve => {server.close(resolve);server.closeAllConnections();});
 
-test('1.1.0: Console readiness verifies built frontend and live API health, fails closed', async t => {
+test('1.1.1: Console readiness verifies built frontend and live API health, fails closed', async t => {
   const build = spawnSync(process.execPath, ['apps/console/scripts/build.mjs'], {encoding:'utf8'});
   assert.equal(build.status,0,build.stderr);
   let healthy=true;
@@ -32,8 +32,8 @@ test('1.1.0: Console readiness verifies built frontend and live API health, fail
   assert.equal(r.status,405,'Readiness must be read-only');
 });
 
-test('1.1.0: Console is required by managed GA lifecycle, old RC6 restore remains compatible',()=>{
-  assert.deepEqual(productionServices('1.1.0'),['api','bot-runtime','worker','console']);
+test('1.1.1: Console is required by managed GA lifecycle, old RC6 restore remains compatible',()=>{
+  assert.deepEqual(productionServices('1.1.1'),['api','bot-runtime','worker','console']);
   for(const version of ['1.0.0-rc.6','1.0.0','1.0.14'])
     assert.deepEqual(productionServices(version),['api','bot-runtime','worker']);
 });

@@ -1,5 +1,5 @@
 x-app: &app
-  image: ${CAJEER_IMAGE:-cajeerbots:1.1.0}
+  image: ${CAJEER_IMAGE:-cajeerbots:1.1.1}
   build:
     context: .
     dockerfile: docker/api.Dockerfile
@@ -71,7 +71,7 @@ services:
   console:
     # Opt-in during mixed-version upgrade rehearsals; included in 1.1.0 managed GA lifecycle.
     profiles: [console]
-    image: ${CAJEER_IMAGE:-cajeerbots:1.1.0}
+    image: ${CAJEER_IMAGE:-cajeerbots:1.1.1}
     build:
       context: .
       dockerfile: docker/api.Dockerfile

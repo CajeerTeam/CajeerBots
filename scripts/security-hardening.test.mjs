@@ -17,6 +17,9 @@ test('role delegation rejects privilege escalation and platform/community scopes
   assert.equal(canDelegateRoleScopes(actor, ['community:alpha']), false);
   assert.equal(canDelegateRoleScopes(['*'], ['platform:global']), false);
   assert.equal(canDelegateRoleScopes(['*'], ['secrets:reveal']), false);
+  assert.equal(canDelegateRoleScopes(['*'], ['ai:use']), false);
+  assert.equal(canDelegateRoleScopes(['*'], ['ai:manage']), false);
+  assert.equal(isCommunityRoleScope('ai:use'), false);
   assert.equal(canDelegateRoleScopes(['*'], ['auth:tokens:manage']), false);
   assert.equal(canDelegateRoleScopes(['*'], ['deployment:release']), false);
   assert.equal(isCommunityRoleScope('communities:read'), false);

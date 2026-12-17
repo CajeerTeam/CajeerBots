@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: CajeerBots API
-  version: 1.1.0
+  version: 1.1.1
   description: Русскоязычная TypeScript-first платформа для управления сообществами
     через Telegram, VK и Discord.
 servers:
@@ -3385,7 +3385,64 @@ paths:
       requestBody: {required: false, content: {application/json: {schema: {type: object}}}}
       responses: {'201': {description: OK, content: {application/json: {schema: {}}}}}
 
+  /ai/config:
+    get:
+      tags: [AI]
+      operationId: getAiConfiguration
+      summary: Get permitted models and credential configuration (no API key returned)
+      x-required-scopes: ["ai:use"]
+      responses: {'200': {description: Configuration without credentials}}
+    put:
+      tags: [AI]
+      operationId: updateAiConfiguration
+      x-required-scopes: ["ai:manage"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model]
+              additionalProperties: false
+              properties: {model: {type: string}}
+      responses: {'200': {description: Updated model}}
+  /ai/responses:
+    post:
+      tags: [AI]
+      operationId: createAiResponse
+      summary: Create a one-shot OpenAI Responses API request
+      x-required-scopes: ["ai:use"]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [input]
+              properties:
+                input: {type: string, minLength: 1, maxLength: 8000}
+                model: {type: string}
+                maxOutputTokens: {type: integer, minimum: 16, maximum: 2048}
+      responses: {'201': {description: Provider result with token usage}, '429': {description: Quota or provider rate limit}}
+  /ai/test:
+    post:
+      tags: [AI]
+      operationId: testAiConnection
+      summary: Make a real billable API test request
+      x-required-scopes: ["ai:manage"]
+      responses: {'201': {description: Provider reply and token usage}}
+  /ai/usage:
+    get:
+      tags: [AI]
+      operationId: getAiUsage
+      summary: 30-day usage metadata without prompt or response content
+      x-required-scopes: ["ai:use"]
+      responses: {'200': {description: Token totals and requests}}
+
 tags:
+- name: AI
+  description: OpenAI Responses API integration
 - name: IntegrationTests
   description: Integration suites, cases, runs и coverage для beta regression
 - name: SecurityAudit
