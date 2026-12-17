@@ -1,3 +1,4 @@
+import { mountExplorer, clearExplorerState } from './explorer.js';
 const base = '/console';
 const app = document.querySelector('#app');
 const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', users: 'Пользователи', roles: 'Роли', admins: 'Администраторы', sessions: 'Сеансы', settings: 'Настройки', secrets: 'Секреты', diagnostics: 'Диагностика', profile: 'Профиль' });
@@ -24,7 +25,7 @@ function chip(text, ok = false) { return node('span', `chip ${ok ? 'chip-good' :
 function card(title = '') { const el = node('section', 'card'); if (title) el.append(node('h2', '', title)); return el; }
 function detail(label, value) { const row = node('div', 'detail'); row.append(node('dt', '', label), node('dd', '', whenEmpty(value))); return row; }
 function loading(target) { target.replaceChildren(node('p', 'muted', 'Загрузка данных…')); }
-function unauthorized() { session = null; window.history.replaceState(null, '', `${base}/login`); renderLogin(); }
+function unauthorized() { clearExplorerState(); session = null; window.history.replaceState(null, '', `${base}/login`); renderLogin(); }
 async function api(path, options = {}) {
   let response;
   try { response = await fetch(`${base}/api/${path}`, { credentials: 'same-origin', headers: { accept: 'application/json', ...(options.body ? { 'content-type': 'application/json' } : {}), ...(options.csrf ? { 'x-csrf-token': options.csrf } : {}) }, ...options }); }
@@ -89,6 +90,7 @@ async function logout() {
 function renderShell(route) {
   if (!session) return renderLogin();
   app.replaceChildren();
+  const skip = node('a', 'skip-link', 'Перейти к содержимому'); skip.href = '#console-content'; app.append(skip);
   const shell = node('div', 'shell'); const aside = node('aside', 'sidebar');
   const brand = node('div', 'brand'); brand.append(node('span', 'brand-symbol small', 'C'), node('span', '', 'CajeerBots')); aside.append(brand);
   aside.append(node('div', 'sidebar-label', 'УПРАВЛЕНИЕ'));
@@ -100,12 +102,12 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.12'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.13'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
-  top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact'));
+  top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact')); 
   main.append(top);
-  const content = node('div', 'content'); main.append(content); shell.append(aside, main); app.append(shell);
+  const content = node('div', 'content'); content.id = 'console-content'; content.tabIndex = -1; main.append(content); shell.append(aside, main); app.append(shell);
   const requestId = ++requestCounter;
   const alive = () => requestId === requestCounter && session !== null;
   if (route === 'overview') renderOverview(content, alive);
@@ -121,34 +123,98 @@ function renderShell(route) {
   else renderProfile(content);
 }
 async function renderOverview(target, alive) {
-  target.append(heading('Обзор платформы', 'Текущие данные подключённой инсталляции CajeerBots.'));
+  target.replaceChildren();
+  const title = heading('Обзор платформы', 'Фактические данные подключённой инсталляции. Нет доступа — не означает ноль.');
+  const toolbar = node('div', 'dashboard-bar');
+  const updated = node('span', 'muted small-text', 'Данные ещё не получены');
+  const refresh = button('Обновить показатели', () => renderOverview(target, alive), 'btn outline compact');
+  toolbar.append(updated, refresh); target.append(title, toolbar);
   const body = node('div', 'stack'); target.append(body); loading(body);
-  const results = await Promise.allSettled([api('data/communities'), api('data/health'), api('data/system')]);
+  const tasks = await Promise.allSettled([
+    api('data/communities'), api('data/health'), api('data/system'),
+    api('data/observability/summary'), api('data/observability/incidents')
+  ]);
   if (!alive()) return;
-  const communities = results[0].status === 'fulfilled' && Array.isArray(results[0].value) ? results[0].value : null;
-  const health = results[1].status === 'fulfilled' ? results[1].value : null;
-  const system = results[2].status === 'fulfilled' ? results[2].value : null;
+  const value = index => tasks[index].status === 'fulfilled' ? tasks[index].value : null;
+  const communities = Array.isArray(value(0)) ? value(0) : null;
+  const health = value(1), system = value(2), observability = value(3), incidents = value(4);
+  updated.textContent = `Обновлено: ${formatDate(new Date())}`;
   body.replaceChildren();
   const tiles = node('div', 'metrics');
-  const stats = [['Сообщества', communities ? communities.length : 'Нет доступа'], ['Состояние API', health?.status === 'ok' ? 'Работает' : 'Недоступно'], ['Версия', system?.version ?? '—']];
-  for (const [label, value] of stats) { const tile = card(); tile.classList.add('metric'); tile.append(node('span', 'muted', label), node('strong', '', value)); tiles.append(tile); }
-  body.append(tiles);
-  if (!communities) showError(body, 'Не удалось прочитать сообщества: проверьте permissions и соединение.');
-  if (!health) showError(body, 'Health API не отвечает или сообщает об ошибке.');
-  if (communities) {
-    const section = card('Сообщества');
-    if (!communities.length) section.append(node('p', 'muted', 'Доступных сообществ пока нет.'));
-    for (const item of communities.slice(0, 8)) {
-      const line = node('div', 'list-row'); line.append(node('span', '', whenEmpty(item.title, item.slug)));
-      line.append(button('Открыть', () => { communityId = item.id; navigate('communities'); }, 'btn outline compact'));
-      section.append(line);
-    }
-    body.append(section);
+  for (const [label, result] of [
+    ['Доступные сообщества', communities ? communities.length : 'Нет доступа'],
+    ['Состояние API', health ? (health.status === 'ok' ? 'Работает' : whenEmpty(health.status, 'Ошибка')) : 'Нет данных'],
+    ['Версия платформы', system?.version ?? 'Нет данных'],
+    ['Правила оповещений', observability?.activeAlertRules ?? 'Нет доступа'],
+    ['Инциденты', Array.isArray(incidents) ? incidents.length : 'Нет доступа']
+  ]) {
+    const tile = card(); tile.classList.add('metric');
+    tile.append(node('span', 'muted', label), node('strong', '', result)); tiles.append(tile);
   }
-  if (health?.checks) {
-    const checks = card('Проверки готовности');
-    for (const [name, record] of Object.entries(health.checks)) { const line = node('div', 'list-row'); line.append(node('span', '', name), chip(record.status ?? 'unknown', record.status === 'ok')); checks.append(line); }
+  body.append(tiles);
+  if (communities === null) showError(body, 'Нет данных о сообществах: проверьте полномочия и соединение.');
+  if (!health) showError(body, 'Не удалось прочитать состояние API.');
+  const chooser = card('Боты выбранного сообщества'); body.append(chooser);
+  if (communities?.length) {
+    if (!communities.some(c => c.id === communityId)) communityId = communities[0].id;
+    const select = formSelect(communities.map(c => [c.id, whenEmpty(c.title, c.slug)]));
+    select.value = communityId; select.setAttribute('aria-label', 'Сообщество для сводки ботов');
+    chooser.append(select);
+    const botPanel = node('div', 'dashboard-bots'); chooser.append(botPanel);
+    let sequence = 0;
+    const load = async () => {
+      const serial = ++sequence, id = select.value; communityId = id; loading(botPanel);
+      const results = await Promise.allSettled([
+        api(`data/communities/${encodeURIComponent(id)}/bot-accounts`),
+        api(`data/communities/${encodeURIComponent(id)}/bot-runtime/status`)
+      ]);
+      if (!alive() || serial !== sequence || select.value !== id) return;
+      botPanel.replaceChildren();
+      const accounts = results[0].status === 'fulfilled' && Array.isArray(results[0].value) ? results[0].value : null;
+      const states = results[1].status === 'fulfilled' && Array.isArray(results[1].value) ? results[1].value : null;
+      if (accounts === null) return showError(botPanel, 'Список ботов недоступен для этого сообщества.');
+      if (states === null) botPanel.append(node('p', 'notice', 'Недоступны данные Bot Runtime: статус подключения не подтверждён.'));
+      const runtime = new Map((states ?? []).map(item => [item.accountId, item]));
+      const active = accounts.filter(b => b.isActive).length;
+      const ready = states === null ? null : accounts.filter(b => b.isActive && runtime.get(b.id)?.runtime?.status === 'running' && !runtime.get(b.id)?.runtime?.stale).length;
+      const indicators = node('div', 'summary-strip');
+      for (const [label, number] of [['Всего ботов', accounts.length], ['Включено', active], ['Подключено', ready ?? 'Неизвестно']]) {
+        const box = node('div', 'summary-item'); box.append(node('span', 'muted', label), node('strong', '', number)); indicators.append(box);
+      }
+      botPanel.append(indicators);
+      mountExplorer(botPanel, accounts.map(account => ({
+        label: whenEmpty(account.username, account.externalId ?? account.provider),
+        search: `${account.username ?? ''} ${account.externalId ?? ''} ${account.provider ?? ''} ${runtimeLabel(account, runtime.get(account.id))}`,
+        facets: { provider: account.provider, enabled: account.isActive ? 'on' : 'off' },
+        render: () => { const line = node('div', 'list-row');
+          line.append(node('span', '', `${whenEmpty(account.username, account.externalId)} · ${account.provider}`), chip(runtimeLabel(account, runtime.get(account.id)), !!account.isActive && runtime.get(account.id)?.runtime?.status === 'running' && !runtime.get(account.id)?.runtime?.stale)); return line; }
+      })), { key: `dashboard:${id}`, placeholder: 'Найти бота', pageSize: 5,
+        facets: [{key:'provider',label:'Все платформы',options:[['telegram','Telegram'],['vk','VK'],['discord','Discord']]},
+                 {key:'enabled',label:'Любое состояние',options:[['on','Включены'],['off','Выключены']]}],
+        refresh: load, empty: 'В сообществе нет ботов.' });
+      botPanel.append(button('Управлять ботами', () => { communityId = id; navigate('bots'); }, 'btn outline compact'));
+    };
+    select.addEventListener('change', load); await load();
+  } else chooser.append(node('p', 'muted', communities ? 'Доступных сообществ пока нет.' : 'Список сообществ недоступен.'));
+  if (health?.checks && typeof health.checks === 'object') {
+    const checks = card('Готовность сервисов');
+    for (const [name, record] of Object.entries(health.checks)) {
+      const line = node('div', 'list-row'); line.append(node('span', '', name), chip(record?.status ?? 'unknown', record?.status === 'ok')); checks.append(line);
+    }
     body.append(checks);
+  }
+  const incidentCard = card('Последние инциденты'); body.append(incidentCard);
+  if (!Array.isArray(incidents)) incidentCard.append(node('p', 'muted', 'История инцидентов недоступна с текущими правами.'));
+  else {
+    mountExplorer(incidentCard, incidents.map(entry => ({
+      label: `${entry.code ?? ''}`,
+      search: `${entry.code ?? ''} ${entry.status ?? ''} ${entry.severity ?? ''}`,
+      facets: { severity: String(entry.severity ?? '') },
+      render: () => { const line = node('div', 'list-row'); line.append(node('span', '', `${whenEmpty(entry.code)} · ${whenEmpty(entry.severity)}`), node('span', 'muted', whenEmpty(entry.status))); return line; }
+    })), { key:'overview-incidents', placeholder:'Поиск инцидента', pageSize:5,
+      facets:[{key:'severity', label:'Все уровни', options:[['critical','Critical'],['high','High'],['warning','Warning'],['info','Info']]}],
+      empty:'Зарегистрированных инцидентов нет.' });
+    incidentCard.append(button('Открыть диагностику', () => navigate('diagnostics'), 'btn outline compact'));
   }
 }
 async function mutateCommunity(path, method, payload) {
@@ -212,6 +278,14 @@ async function renderCommunities(target, alive) {
   select.setAttribute('aria-label', 'Сообщество'); select.value = communityId;
   controls.append(select, button('Обновить', () => renderCommunities(target, alive), 'btn outline compact'));
   choose.append(controls); root.append(choose);
+  const directory = card('Каталог сообществ'); root.append(directory);
+  mountExplorer(directory, communities.map(item => ({
+    label: whenEmpty(item.title, item.slug), search: `${item.title ?? ''} ${item.slug ?? ''} ${item.language ?? ''}`,
+    render: () => { const line = node('div', 'list-row');
+      line.append(node('span', '', `${whenEmpty(item.title, item.slug)} · ${item.slug}`),
+        button('Выбрать', () => { select.value = item.id; select.dispatchEvent(new Event('change')); }, 'btn outline compact'));
+      return line; }
+  })), {key:'community-directory',placeholder:'Поиск сообщества по названию или slug',pageSize:8});
 
   const edit = card('Редактировать сообщество');
   const form = node('form', 'community-form');
@@ -273,19 +347,22 @@ async function renderCommunities(target, alive) {
     else if (!people.length) members.append(node('p', 'muted', 'Участников нет.'));
     else {
       members.append(node('p', 'muted small-text', `Всего участников: ${people.length}`));
-      for (const person of people.slice(0, 25)) {
-        const line = node('div', 'list-row');
-        line.append(node('span', '', readableCommunityUser(person)), node('span', 'muted', whenEmpty(person.provider, '—')));
-        members.append(line);
-      }
-      if (people.length > 25) members.append(node('p', 'muted', 'Показаны первые 25 участников.'));
+      mountExplorer(members, people.map(person => ({
+        label: readableCommunityUser(person), search: `${readableCommunityUser(person)} ${person.provider ?? ''} ${person.externalId ?? ''}`,
+        facets: { provider: person.provider },
+        render: () => { const line = node('div', 'list-row');
+          line.append(node('span', '', readableCommunityUser(person)), node('span', 'muted', whenEmpty(person.provider, '—'))); return line; }
+      })), { key:`community-members:${id}`,placeholder:'Поиск участника', pageSize:10,
+        facets:[{key:'provider',label:'Все платформы',options:[['telegram','Telegram'],['vk','VK'],['discord','Discord']]}] });
     }
     settings.append(node('h2', '', 'Настройки'));
     if (!Array.isArray(prefs)) showError(settings, 'Нет прав на просмотр настроек или API недоступен.');
     else if (!prefs.length) settings.append(node('p', 'muted', 'Настройки отсутствуют.'));
     else {
       settings.append(node('p', 'muted small-text', `Всего параметров: ${prefs.length}. Значения не показываются в общем обзоре.`));
-      for (const pref of prefs.slice(0, 50)) settings.append(node('div', 'list-row', whenEmpty(pref.key)));
+      mountExplorer(settings, prefs.map(pref => ({ label: pref.key, search:pref.key,
+        render: () => node('div', 'list-row', whenEmpty(pref.key))
+      })), {key:`community-settings:${id}`,placeholder:'Поиск ключа настройки',pageSize:10});
     }
   }
   select.addEventListener('change', loadSelected);
@@ -370,7 +447,11 @@ async function renderBots(target, alive) {
       if (statuses === null) list.append(node('p', 'notice', 'Состояние Bot Runtime недоступно для ваших прав или сервис не отвечает.'));
       if (!accounts.length) return list.append(node('p', 'muted', 'Ботов пока нет. Подключите первого выше.'));
       const byId = new Map((Array.isArray(statuses) ? statuses : []).map(x => [x.accountId, x]));
-      for (const account of accounts) {
+      mountExplorer(list, accounts.map(account => ({
+        label: whenEmpty(account.username, account.externalId ?? account.provider),
+        search: `${account.username ?? ''} ${account.externalId ?? ''} ${account.provider ?? ''} ${account.mode ?? ''} ${runtimeLabel(account, byId.get(account.id))}`,
+        facets: { provider: account.provider, enabled: account.isActive ? 'on' : 'off' },
+        render: () => {
         const line = node('section', 'bot-entry');
         const top = node('div', 'bot-heading'); const info = node('div', 'row-text');
         info.append(node('strong', '', whenEmpty(account.username, account.externalId ?? account.provider)), node('span', 'muted', `${account.provider} · ID: ${whenEmpty(account.externalId, '—')} · ${account.mode}`));
@@ -414,8 +495,12 @@ async function renderBots(target, alive) {
             .then(info => { if (alive()) webhookInfo.textContent = `Webhook URL: ${whenEmpty(info?.url, '—')}`; })
             .catch(() => { if (alive()) webhookInfo.textContent = 'Webhook URL недоступен'; });
         }
-        actions.append(toggle, expand); line.append(actions, actionError); list.append(line);
-      }
+        actions.append(toggle, expand); line.append(actions, actionError); return line;
+        }
+      })), { key: `bots:${communityId}`, placeholder: 'Поиск по имени, ID и режиму', pageSize: 10,
+        facets: [{key:'provider',label:'Все платформы',options:[['telegram','Telegram'],['vk','VK'],['discord','Discord']]},
+                 {key:'enabled',label:'Все состояния',options:[['on','Включены'],['off','Выключены']]}],
+        refresh: loadBots });
     } catch (error) { if (alive() && serial === fetchSerial) { list.replaceChildren(node('h2', '', 'Подключённые боты')); showError(list, error.message); } }
   }
   communitySelect.addEventListener('change', loadBots);
@@ -428,6 +513,7 @@ async function renderBots(target, alive) {
   await loadBots();
 }
 async function renderSessions(target, alive) {
+  target.replaceChildren();
   target.append(heading('Сеансы', 'Реальные административные сессии из Auth API.'));
   const body = card('Активные и завершённые сессии'); target.append(body); loading(body);
   try {
@@ -436,7 +522,11 @@ async function renderSessions(target, alive) {
     body.replaceChildren(node('h2', '', 'Сеансы'));
     if (!Array.isArray(sessions)) return showError(body, 'Некорректный ответ API.');
     if (!sessions.length) return body.append(node('p', 'muted', 'Список пуст.'));
-    for (const item of sessions) {
+    mountExplorer(body, sessions.map(item => ({
+      label: whenEmpty(item.userAgent, item.id),
+      search: `${item.userAgent ?? ''} ${item.ip ?? ''} ${item.accountId ?? ''} ${item.createdAt ?? ''}`,
+      facets: { state: item.revokedAt ? 'revoked' : new Date(item.expiresAt).getTime() > Date.now() ? 'active' : 'expired' },
+      render: () => {
       const line = node('div', 'list-row'); const desc = node('div', 'row-text');
       desc.append(node('strong', '', whenEmpty(item.userAgent, 'Неизвестный клиент')), node('span', 'muted', `Создан: ${formatDate(item.createdAt)} · IP: ${whenEmpty(item.ip, '—')}`));
       const active = !item.revokedAt && new Date(item.expiresAt).getTime() > Date.now();
@@ -446,8 +536,11 @@ async function renderSessions(target, alive) {
         try { await mutateIdentity(`sessions/${item.id}/revoke`, 'POST', {}); if (alive()) renderSessions(target, alive); }
         catch (error) { window.alert(error.message); }
       }, 'btn outline compact'));
-      body.append(line);
-    }
+      return line;
+      }
+    })), {key:'sessions',placeholder:'Поиск по IP или клиенту',pageSize:10,
+      facets:[{key:'state',label:'Все сеансы',options:[['active','Активные'],['expired','Истекшие'],['revoked','Отозванные']]}],
+      refresh: () => renderSessions(target, alive)});
   } catch (reason) { if (alive()) { body.replaceChildren(node('h2', '', 'Сеансы')); showError(body, reason.message); } }
 }
 function renderProfile(target) {
@@ -471,7 +564,7 @@ init();
 
 
 
-// Users & Permissions (1.0.12): all data and mutations come from the existing
+// Users & Permissions (1.0.13): all data and mutations come from the existing
 // community User/Role APIs and the administrative account API, not local fixtures.
 async function mutateIdentity(path, method, data = {}) {
   const current = await api('session');
@@ -546,7 +639,11 @@ async function renderUsers(target, alive) {
     }
     const list = card(`Участники (${users.length})`); root.append(list);
     if (!users.length) list.append(node('p','muted','В сообществе нет участников.'));
-    for (const user of users) {
+    mountExplorer(list, users.map(user => ({
+      label: readableCommunityUser(user),
+      search: `${readableCommunityUser(user)} ${user.provider ?? ''} ${user.externalId ?? ''} ${user.locale ?? ''}`,
+      facets: { provider: user.provider },
+      render: () => {
       const row = node('details','identity-entry'); row.append(node('summary','',`${readableCommunityUser(user)} · ${user.provider} · ${user.externalId}`));
       const content = node('div','identity-details'); const form = node('form','identity-form');
       const username = fieldInput(user.username ?? '',120), displayName = fieldInput(user.displayName ?? '',160), locale = fieldInput(user.locale ?? 'ru',12);
@@ -575,8 +672,10 @@ async function renderUsers(target, alive) {
         submitAction(form,assign,status,async()=>{await mutateIdentity(`communities/${c}/users/${user.id}/roles`,'POST',{roleId:selectRole.value});if(alive())renderUsers(target,alive);});
         grants.append(form);
       }
-      content.append(grants);row.append(content);list.append(row);
-    }
+      content.append(grants);row.append(content);return row;
+      }
+    })), { key:`users:${c}`,placeholder:'Поиск участника по имени или ID',pageSize:10,
+      facets:[{key:'provider',label:'Все платформы',options:[['telegram','Telegram'],['vk','VK'],['discord','Discord']]}] });
   } catch(error){if(alive())showError(root,error.message);}
 }
 async function renderRoles(target,alive) {
@@ -617,7 +716,10 @@ async function renderRoles(target,alive) {
       submitAction(form,submit,status,async()=>{await mutateIdentity(`communities/${c}/roles`,'POST',{code:code.value.trim(),title:title.value.trim(),priority:Number(priority.value),scopes:selectedScopes(picker)});if(alive())renderRoles(target,alive);});
     }
     const list=card(`Роли (${roles.length})`);root.append(list);
-    for(const role of roles){
+    mountExplorer(list, roles.map(role => ({
+      label: whenEmpty(role.title, role.code),
+      search: `${role.title ?? ''} ${role.code ?? ''} ${(role.permissions ?? []).map(item => item.permission?.scope ?? '').join(' ')}`,
+      render: () => {
       const row=node('details','identity-entry');row.append(node('summary','',`${role.title} · ${role.code}`));
       const form=node('form','identity-form');
       const currentScopes=Array.isArray(role.permissions)?role.permissions.map(x=>x.permission?.scope).filter(Boolean):[];
@@ -629,9 +731,9 @@ async function renderRoles(target,alive) {
       const status=errorMessage(form);
       if(canWrite && !unknown.length){const submit=node('button','btn compact','Сохранить разрешения');submit.type='submit';form.append(submit);submitAction(form,submit,status,async()=>{await mutateIdentity(`communities/${c}/roles/${role.id}/permissions`,'PUT',{scopes:selectedScopes(picker)});if(alive())renderRoles(target,alive);});}
       else picker.disabled=true;
-      row.append(form);list.append(row);
-    }
-    if(!roles.length)list.append(node('p','muted','Ролей нет.'));
+      row.append(form);return row;
+      }
+    })), { key:`roles:${c}`,placeholder:'Поиск роли или разрешения',pageSize:10,empty:'Ролей нет.' });
   }catch(error){if(alive())showError(root,error.message);}
 }
 async function renderAdmins(target,alive) {
@@ -655,7 +757,11 @@ async function renderAdmins(target,alive) {
       password.value='';if(alive())renderAdmins(target,alive);
     });
     const list=card(`Администраторы (${accounts.length})`);root.append(list);
-    for(const account of accounts){
+    mountExplorer(list, accounts.map(account => ({
+      label: whenEmpty(account.displayName, account.email),
+      search: `${account.displayName ?? ''} ${account.email ?? ''} ${(account.scopes ?? []).join(' ')}`,
+      facets: { state: account.isActive ? 'active' : 'disabled' },
+      render: () => {
       const row=node('details','identity-entry');row.append(node('summary','',`${account.displayName||account.email} · ${account.isActive?'Активен':'Отключён'}`));
       const editor=node('form','identity-form');const displayName=fieldInput(account.displayName??'',120);
       const roleScopes=scopeEditor(account.scopes ?? []);
@@ -669,13 +775,15 @@ async function renderAdmins(target,alive) {
         if(payload.isActive===false && !window.confirm(`Деактивировать администратора ${account.email}?`))return;
         await mutateIdentity(`admin-accounts/${account.id}`,'PATCH',payload);if(alive())renderAdmins(target,alive);
       });
-      row.append(editor);list.append(row);
-    }
+      row.append(editor);return row;
+      }
+    })), { key:'administrators',placeholder:'Поиск по email, имени или scope',pageSize:10,
+      facets:[{key:'state',label:'Все аккаунты',options:[['active','Активные'],['disabled','Отключённые']]}] });
   }catch(error){if(alive())showError(root,error.message);}
 }
 
 
-// Settings & Operations 1.0.12. All mutations use a CSRF-bound console route;
+// Settings & Operations 1.0.13. All mutations use a CSRF-bound console route;
 // the API's ScopedAuthGuard remains authoritative for tenant and permission checks.
 async function mutateOperations(path, method, data = {}) {
   const current = await api('session');
@@ -716,8 +824,9 @@ async function renderSettings(target, alive) {
     }
     const list = card(`Параметры (${entries.length})`); root.append(list);
     if (!entries.length) list.append(node('p', 'muted', 'Параметров пока нет.'));
-    for (const entry of entries) {
-      if (typeof entry.key !== 'string') continue;
+    mountExplorer(list, entries.filter(entry => typeof entry.key === 'string').map(entry => ({
+      label: entry.key, search: entry.key,
+      render: () => {
       const row = node('details', 'identity-entry'); row.append(node('summary', '', entry.key));
       const details = node('div', 'identity-details');
       const load = button('Загрузить значение и историю', async () => {
@@ -756,8 +865,9 @@ async function renderSettings(target, alive) {
         } catch (error) { details.replaceChildren(); showError(details, error.message); }
         finally { load.disabled = false; }
       }, 'btn outline compact');
-      details.append(load); row.append(details); list.append(row);
-    }
+      details.append(load); row.append(details); return row;
+      }
+    })), {key:`settings:${c}`,placeholder:'Поиск ключа параметра',pageSize:10,empty:'Параметров пока нет.'});
   } catch (error) { if (alive()) showError(root, error.message); }
 }
 async function renderSecrets(target, alive) {
@@ -787,7 +897,9 @@ async function renderSecrets(target, alive) {
     }
     const list = card(`Сохранённые секреты (${entries.length})`); root.append(list);
     if (!entries.length) list.append(node('p','muted','Секретов нет.'));
-    for (const secret of entries) {
+    mountExplorer(list, entries.map(secret => ({
+      label: secret.key, search: `${secret.key ?? ''} ${secret.description ?? ''}`,
+      render: () => {
       const row = node('details','identity-entry'); row.append(node('summary','',`${secret.key} · версия ${secret.version}`));
       const content = node('div','identity-details');
       content.append(node('p','muted',whenEmpty(secret.description,'Без описания')),node('p','small-text muted',`Изменён: ${formatDate(secret.updatedAt)}`));
@@ -815,8 +927,9 @@ async function renderSecrets(target, alive) {
           content.append(panel);history.remove();
         }catch(error){showError(content,error.message);history.disabled=false;}
       },'btn outline compact');
-      content.append(history);row.append(content);list.append(row);
-    }
+      content.append(history);row.append(content);return row;
+      }
+    })), {key:'secrets',placeholder:'Поиск ключа или описания',pageSize:10,empty:'Секретов нет.'});
   } catch(error) {if(alive())showError(root,error.message);}
 }
 async function renderDiagnostics(target, alive) {
@@ -845,8 +958,11 @@ async function renderDiagnostics(target, alive) {
         if(data.generatedAt)section.append(node('p','small-text muted',`Обновлено: ${formatDate(data.generatedAt)}`));
       }
     } else if(Array.isArray(data)) {
-      if(!data.length)section.append(node('p','muted','Нет записей.'));
-      for(const entry of data.slice(0,30)) {
+      mountExplorer(section, data.map(entry => ({
+        label: i===3 ? `${entry.code ?? ''}` : i===4 ? `${entry.code ?? ''}` : `${entry.action ?? ''}`,
+        search: [entry.code,entry.type,entry.severity,entry.action,entry.resource,entry.status,entry.resourceId].filter(Boolean).join(' '),
+        facets: { status: String(entry.status ?? ''), severity: String(entry.severity ?? '') },
+        render: () => {
         const line=node('div','list-row');
         const title=i===3 ? `${entry.severity} · ${entry.code}` : i===4 ? `${entry.code} · ${entry.type}` : `${entry.action} · ${entry.resource}`;
         const subtitle=i===3 ? entry.status : i===4 ? entry.status : formatDate(entry.createdAt);
@@ -855,8 +971,11 @@ async function renderDiagnostics(target, alive) {
           try{await mutateOperations(`observability/probes/${entry.code}/run`,'POST',{});if(alive())renderDiagnostics(target,alive);}
           catch(error){window.alert(error.message);}
         },'btn outline compact'));
-        section.append(line);
-      }
+        return line;
+        }
+      })), {key:`diagnostics:${i}`,placeholder:'Поиск по журналу',pageSize:10,
+        facets:i===3 ? [{key:'severity',label:'Все уровни',options:[['critical','Critical'],['high','High'],['warning','Warning'],['info','Info']]}] : [],
+        empty:'Нет записей.'});
     } else showError(section,'Некорректный ответ API');
   }
   if(permitted('observability:write')) {

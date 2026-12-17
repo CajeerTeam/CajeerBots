@@ -270,7 +270,7 @@ function serializedJsonFits(value, size) {
 }
 
 const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/users', '/console/roles', '/console/admins', '/console/sessions', '/console/profile', '/console/settings', '/console/secrets', '/console/diagnostics']);
-const allowedAssets = new Set(['/console/app.js', '/console/styles.css']);
+const allowedAssets = new Set(['/console/app.js', '/console/explorer.js', '/console/styles.css']);
 async function serveStatic(response, pathname) {
   const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
   if (!asset) return fail(response, 404, 'Not found');

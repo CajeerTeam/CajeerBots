@@ -239,6 +239,7 @@ jobs:
           pnpm test:community-management
           pnpm test:users-permissions
           pnpm test:settings-operations
+          pnpm test:console-experience
           pnpm test:production-ga
           node --test scripts/rc3-security.test.mjs
           pnpm test:e2e

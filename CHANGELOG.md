@@ -1,3 +1,12 @@
+## [1.0.13] — Console Experience (2026-12-18)
+
+- Management Console Dashboard displays live API health, installed version, observability incidents and selected community bot status, with real runtime heartbeat indicators and explicit missing-permission states.
+- Added dependency-free reusable search, Unicode-aware multi-term matching, provider/state/severity facets, sorting, accessible pagination and manual refresh for loaded API collections.
+- Applied data exploration to bots, communities, users, roles, administrators, sessions, settings, secrets, and observability records; removed UI-only truncation of community participant and setting listings.
+- Responsive navigation, keyboard skip link, focus styles, status announcements and mobile layouts; no raw HTML rendering of untrusted API fields.
+- Added Node regression tests for search, pagination, BFF authentication and static module serving. Existing backend permissions and credentials handling remain unchanged.
+- Release versioning and upgrade rehearsal advanced from 1.0.12 to 1.0.13; production acceptance remains pending full CI, PostgreSQL and Docker tests.
+
 ## [1.0.12] — Settings & Operations (2026-12-18)
 
 - В Console добавлены рабочие JSON-редакторы community settings с историей и reason, применение через `PUT /api/communities/:id/settings/:key` и существующий транзакционный аудит.

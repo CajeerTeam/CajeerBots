@@ -15,7 +15,7 @@ function rememberCookies(response, jar) {
 }
 const cookieHeader = jar=>Object.entries(jar).map(([k,v])=>`${k}=${v}`).join('; ');
 
-test('1.0.12 Settings & Operations: real HTTP gateway protects writes, scopes and secrets',async t=>{
+test('1.0.13 Settings & Operations: real HTTP gateway protects writes, scopes and secrets',async t=>{
   const received=[];let denied=false;
   const upstream=createServer(async(req,res)=>{
     const chunks=[];for await(const chunk of req)chunks.push(chunk);
