@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PrismaService } from '@cajeerbots/db';
-import { hashApiToken, hasScope, verifyJwt, canAccessCommunity, safeCompareSecret, type Principal } from '@cajeerbots/security';
+import { hashApiToken, hasScope, verifyJwt, canAccessCommunity, grantedCommunityIds, safeCompareSecret, type Principal } from '@cajeerbots/security';
 import { getHeader, type AuthenticatedRequest } from './auth-context.js';
 import { SCOPES_KEY } from './scopes.decorator.js';
 
@@ -20,8 +20,12 @@ export class ScopedAuthGuard implements CanActivate {
 
     const params = request.params ?? {};
     const communityId = params.communityId ?? (context.getClass().name === 'CommunitiesController' ? params.id : undefined);
-    const platformOnly = ['ImportExportController', 'CommunityBackupsController'].includes(context.getClass().name);
-    if (!canAccessCommunity(principal, platformOnly ? undefined : communityId)) throw new ForbiddenException({ code: 'COMMUNITY_ACCESS_DENIED' });
+    const controllerName = context.getClass().name;
+    const platformOnly = ['ImportExportController', 'CommunityBackupsController'].includes(controllerName);
+    // GET /communities is safe for scoped principals only because CommunitiesService.list
+    // filters by their grants; no write, item-read or other global route gets this exception.
+    const scopedCommunityList = controllerName === 'CommunitiesController' && request.method === 'GET' && communityId === undefined && grantedCommunityIds(principal.scopes) !== null;
+    if (!scopedCommunityList && !canAccessCommunity(principal, platformOnly ? undefined : communityId)) throw new ForbiddenException({ code: 'COMMUNITY_ACCESS_DENIED' });
     if (required.length === 0) return true;
     const denied = required.filter((scope) => !hasScope(principal, scope));
     if (denied.length > 0) throw new ForbiddenException({ code: 'SCOPE_DENIED', required: denied });

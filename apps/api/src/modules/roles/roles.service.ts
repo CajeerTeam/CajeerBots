@@ -1,6 +1,6 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@cajeerbots/db';
-import { allPermissionScopes, permissionDescriptions, type Principal, type PermissionScope } from '@cajeerbots/security';
+import { allPermissionScopes, canDelegateRoleScopes, permissionDescriptions, type Principal, type PermissionScope } from '@cajeerbots/security';
 
 @Injectable()
 export class RolesService {
@@ -29,11 +29,16 @@ export class RolesService {
   }
 
   async create(communityId: string, input: { code: string; title: string; priority: number; scopes: string[] }, actor: Principal) {
-    await this.ensureKnownPermissions();
+    assertDelegable(actor, input.scopes);
+    await this.ensureKnownPermissions(input.scopes);
     try {
-      const role = await this.prisma.role.create({ data: { communityId, code: input.code, title: input.title, priority: input.priority } });
-      if (input.scopes.length > 0) await this.replacePermissions(role.id, input.scopes);
-      await this.audit(actor, 'role.create', role.id, { communityId, code: input.code, scopes: input.scopes });
+      const role = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.role.create({ data: { communityId, code: input.code, title: input.title, priority: input.priority } });
+        const permissions = await tx.permission.findMany({ where: { scope: { in: input.scopes } } });
+        await tx.rolePermission.createMany({ data: permissions.map((permission) => ({ roleId: created.id, permissionId: permission.id })) });
+        await tx.auditLog.create({ data: auditData(actor, 'role.create', created.id, { communityId, code: input.code, scopes: input.scopes }) });
+        return created;
+      });
       return this.get(communityId, role.id);
     } catch (error) {
       if (isUniqueError(error)) throw new ConflictException('Роль с таким code уже существует');
@@ -42,10 +47,18 @@ export class RolesService {
   }
 
   async setPermissions(communityId: string, roleId: string, scopes: string[], actor: Principal) {
-    await this.get(communityId, roleId);
+    assertDelegable(actor, scopes);
     await this.ensureKnownPermissions(scopes);
-    await this.replacePermissions(roleId, scopes);
-    await this.audit(actor, 'role.permissions.set', roleId, { communityId, scopes });
+    await this.prisma.$transaction(async (tx) => {
+      const role = await tx.role.findFirst({ where: { communityId, id: roleId } });
+      if (!role) throw new NotFoundException('Роль не найдена');
+      const existing = await tx.rolePermission.findMany({ where: { roleId }, include: { permission: true } });
+      assertDelegable(actor, existing.map((entry) => entry.permission.scope));
+      const permissions = await tx.permission.findMany({ where: { scope: { in: scopes } } });
+      await tx.rolePermission.deleteMany({ where: { roleId } });
+      await tx.rolePermission.createMany({ data: permissions.map((permission) => ({ roleId, permissionId: permission.id })) });
+      await tx.auditLog.create({ data: auditData(actor, 'role.permissions.set', roleId, { communityId, scopes }) });
+    });
     return this.get(communityId, roleId);
   }
 
@@ -53,25 +66,17 @@ export class RolesService {
     const scopes = Array.from(new Set([...allPermissionScopes(), ...extraScopes]));
     for (const scope of scopes) {
       const description = permissionDescriptions[scope as PermissionScope] ?? `Пользовательский scope: ${scope}`;
-      await this.prisma.permission.upsert({
-        where: { scope },
-        create: { scope, description },
-        update: { description },
-      });
+      await this.prisma.permission.upsert({ where: { scope }, create: { scope, description }, update: { description } });
     }
   }
+}
 
-  private async replacePermissions(roleId: string, scopes: string[]) {
-    const permissions = await this.prisma.permission.findMany({ where: { scope: { in: scopes } } });
-    await this.prisma.$transaction([
-      this.prisma.rolePermission.deleteMany({ where: { roleId } }),
-      ...permissions.map((permission) => this.prisma.rolePermission.create({ data: { roleId, permissionId: permission.id } })),
-    ]);
-  }
+function assertDelegable(actor: Principal, scopes: string[]): void {
+  if (!canDelegateRoleScopes(actor.scopes, scopes)) throw new ForbiddenException('Нельзя назначать, изменять или делегировать отсутствующие либо платформенные полномочия');
+}
 
-  private audit(actor: Principal, action: string, resourceId: string, metadata: Record<string, unknown>) {
-    return this.prisma.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action, resource: 'role', resourceId, metadata: metadata as never } });
-  }
+function auditData(actor: Principal, action: string, resourceId: string, metadata: Record<string, unknown>) {
+  return { actorId: actor.id, actorType: actor.type, action, resource: 'role', resourceId, metadata: metadata as never };
 }
 
 function isUniqueError(error: unknown): boolean {

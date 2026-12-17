@@ -1,13 +1,18 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@cajeerbots/db';
-import type { Principal } from '@cajeerbots/security';
+import { canAccessCommunity, grantedCommunityIds, type Principal } from '@cajeerbots/security';
 
 @Injectable()
 export class CommunitiesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list() {
-    return this.prisma.community.findMany({ orderBy: { createdAt: 'desc' } });
+  list(actor: Principal) {
+    const ids = grantedCommunityIds(actor.scopes);
+    if (ids === null && !canAccessCommunity(actor)) throw new ForbiddenException('Глобальный список сообществ недоступен');
+    return this.prisma.community.findMany({
+      where: ids === null ? {} : { id: { in: ids } },
+      orderBy: { createdAt: 'desc' },
+    });
   }
 
   async create(data: { slug: string; title: string; language: string }, actor: Principal) {

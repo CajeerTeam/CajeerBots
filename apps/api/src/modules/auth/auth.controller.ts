@@ -111,8 +111,8 @@ export class AuthController {
   @Get('api-keys')
   @UseGuards(ScopedAuthGuard)
   @RequireScopes(permissions.authTokensManage)
-  listApiKeys() {
-    return this.auth.listApiKeys();
+  listApiKeys(@CurrentPrincipal() principal: Principal) {
+    return this.auth.listApiKeys(principal);
   }
 
   @Post('api-keys')

@@ -3,6 +3,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from '@cajeerbots/db';
 import {
   createApiToken,
+  canDelegateApiKeyScopes,
+  grantedCommunityIds,
   createOtpAuthUri,
   createRecoveryCodes,
   createTotpSecret,
@@ -96,32 +98,42 @@ export class AuthService {
     return { revoked: true };
   }
 
-  listApiKeys() {
-    return this.prisma.apiKey.findMany({
+  async listApiKeys(actor: Principal) {
+    const grants = grantedCommunityIds(actor.scopes);
+    const keys = await this.prisma.apiKey.findMany({
+      where: grants === null ? {} : { scopes: { hasSome: grants.map((id) => `community:${id}`) } },
       orderBy: { createdAt: 'desc' },
       select: { id: true, title: true, scopes: true, expiresAt: true, lastUsedAt: true, createdAt: true, revokedAt: true },
     });
+    return grants === null ? keys : keys.filter((key) => canDelegateApiKeyScopes(actor.scopes, key.scopes));
   }
 
   async createApiKey(input: { title: string; scopes: string[]; expiresAt?: string }, actor: Principal) {
     const pepper = process.env.API_TOKEN_PEPPER;
     if (!pepper) throw new BadRequestException('API_TOKEN_PEPPER не задан');
-    if (!actor.scopes.includes('*') && input.scopes.some((scope) => !actor.scopes.includes(scope))) throw new ForbiddenException('Нельзя делегировать отсутствующие полномочия');
+    if (!canDelegateApiKeyScopes(actor.scopes, input.scopes)) throw new ForbiddenException('API key не может превышать полномочия или границы сообщества владельца');
+    if (input.expiresAt && new Date(input.expiresAt).getTime() <= Date.now()) throw new BadRequestException('Срок действия API key должен быть в будущем');
     const material = createApiToken(pepper);
-    const created = await this.prisma.apiKey.create({
-      data: { title: input.title, keyHash: material.hash, scopes: normalizeScopes(input.scopes), ...(input.expiresAt ? { expiresAt: new Date(input.expiresAt) } : {}) },
-      select: { id: true, title: true, scopes: true, expiresAt: true, createdAt: true },
+    const created = await this.prisma.$transaction(async (tx) => {
+      const key = await tx.apiKey.create({
+        data: { title: input.title, keyHash: material.hash, scopes: normalizeScopes(input.scopes), ...(input.expiresAt ? { expiresAt: new Date(input.expiresAt) } : {}) },
+        select: { id: true, title: true, scopes: true, expiresAt: true, createdAt: true },
+      });
+      await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'auth.api_key.create', resource: 'api_key', resourceId: key.id, metadata: { title: key.title, scopes: key.scopes, expiresAt: key.expiresAt } as never } });
+      return key;
     });
-    await this.audit({ actorType: actor.type, actorId: actor.id, action: 'auth.api_key.create', resource: 'api_key', resourceId: created.id, metadata: { title: created.title, scopes: created.scopes, expiresAt: created.expiresAt } });
     return { ...created, token: material.token };
   }
 
   async revokeApiKey(id: string, actor: Principal) {
     const existing = await this.prisma.apiKey.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('API key не найден');
-    const updated = await this.prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() }, select: { id: true, revokedAt: true } });
-    await this.audit({ actorType: actor.type, actorId: actor.id, action: 'auth.api_key.revoke', resource: 'api_key', resourceId: id });
-    return { id: updated.id, revokedAt: updated.revokedAt };
+    if (!canDelegateApiKeyScopes(actor.scopes, existing.scopes)) throw new ForbiddenException('Нельзя отзывать чужие API keys');
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.apiKey.update({ where: { id }, data: { revokedAt: new Date() }, select: { id: true, revokedAt: true } });
+      await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'auth.api_key.revoke', resource: 'api_key', resourceId: id } });
+      return { id: updated.id, revokedAt: updated.revokedAt };
+    });
   }
 
   async me(principal: Principal) {
@@ -135,7 +147,7 @@ export class AuthService {
   }
 
   async listSessions(principal: Principal) {
-    const canManageAll = principal.scopes.includes('*') || principal.scopes.includes('auth:sessions:manage');
+    const canManageAll = grantedCommunityIds(principal.scopes) === null && (principal.scopes.includes('*') || principal.scopes.includes('auth:sessions:manage'));
     return this.prisma.adminSession.findMany({
       where: canManageAll ? {} : { accountId: principal.id },
       orderBy: { createdAt: 'desc' },
@@ -144,22 +156,27 @@ export class AuthService {
   }
 
   async revokeSession(id: string, principal: Principal, context: RequestContext = {}) {
-    const session = await this.prisma.adminSession.findUnique({ where: { id } });
-    if (!session) throw new NotFoundException('Session не найдена');
-    const canManageAll = principal.scopes.includes('*') || principal.scopes.includes('auth:sessions:manage');
-    if (!canManageAll && session.accountId !== principal.id) throw new ForbiddenException('Нельзя отозвать чужую session');
-    const updated = await this.prisma.adminSession.update({ where: { id }, data: { revokedAt: new Date() }, select: adminSessionSelect() });
-    await this.audit({ actorType: principal.type, actorId: principal.id, action: 'auth.session.revoke', resource: 'admin_session', resourceId: id, ip: context.ip, userAgent: context.userAgent });
-    return updated;
+    return this.prisma.$transaction(async (tx) => {
+      const session = await tx.adminSession.findUnique({ where: { id } });
+      if (!session) throw new NotFoundException('Session не найдена');
+      const canManageAll = grantedCommunityIds(principal.scopes) === null && (principal.scopes.includes('*') || principal.scopes.includes('auth:sessions:manage'));
+      if (!canManageAll && session.accountId !== principal.id) throw new ForbiddenException('Нельзя отозвать чужую session');
+      const updated = await tx.adminSession.update({ where: { id }, data: { revokedAt: new Date() }, select: adminSessionSelect() });
+      await tx.auditLog.create({ data: { actorType: principal.type, actorId: principal.id, action: 'auth.session.revoke', resource: 'admin_session', resourceId: id, ip: context.ip, userAgent: context.userAgent } });
+      return updated;
+    });
   }
 
   async changePassword(principal: Principal, input: { currentPassword: string; newPassword: string; revokeOtherSessions: boolean }, context: RequestContext = {}) {
     if (principal.type !== 'user') throw new ForbiddenException('Смена пароля доступна только admin account');
     const account = await this.prisma.adminAccount.findUnique({ where: { id: principal.id } });
     if (!account || !await verifyPasswordAsync(input.currentPassword, account.passwordHash, { pepper: passwordPepper() })) throw new UnauthorizedException('Некорректный текущий пароль');
-    await this.prisma.adminAccount.update({ where: { id: account.id }, data: { passwordHash: await hashPasswordAsync(input.newPassword, { pepper: passwordPepper() }) } });
-    if (input.revokeOtherSessions) await this.prisma.adminSession.updateMany({ where: { accountId: account.id, revokedAt: null }, data: { revokedAt: new Date() } });
-    await this.audit({ actorType: principal.type, actorId: principal.id, action: 'auth.password.change', resource: 'admin_account', resourceId: account.id, ip: context.ip, userAgent: context.userAgent, metadata: { revokeOtherSessions: input.revokeOtherSessions } });
+    const passwordHash = await hashPasswordAsync(input.newPassword, { pepper: passwordPepper() });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.adminAccount.update({ where: { id: account.id }, data: { passwordHash } });
+      if (input.revokeOtherSessions) await tx.adminSession.updateMany({ where: { accountId: account.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await tx.auditLog.create({ data: { actorType: principal.type, actorId: principal.id, action: 'auth.password.change', resource: 'admin_account', resourceId: account.id, ip: context.ip, userAgent: context.userAgent, metadata: { revokeOtherSessions: input.revokeOtherSessions } } });
+    });
     return { changed: true, revokedSessions: input.revokeOtherSessions };
   }
 
@@ -168,8 +185,10 @@ export class AuthService {
     const account = await this.prisma.adminAccount.findUnique({ where: { id: principal.id } });
     if (!account) throw new NotFoundException('Admin account не найден');
     const secret = createTotpSecret();
-    await this.prisma.twoFactorSecret.updateMany({ where: { accountId: account.id, isActive: false, confirmedAt: null }, data: { disabledAt: new Date() } });
-    const created = await this.prisma.twoFactorSecret.create({ data: { accountId: account.id, secret } });
+    const created = await this.prisma.$transaction(async (tx) => {
+      await tx.twoFactorSecret.updateMany({ where: { accountId: account.id, isActive: false, confirmedAt: null }, data: { disabledAt: new Date() } });
+      return tx.twoFactorSecret.create({ data: { accountId: account.id, secret } });
+    });
     return { id: created.id, secret, otpauthUri: createOtpAuthUri({ issuer: process.env.TOTP_ISSUER ?? 'CajeerBots', accountName: account.email, secret }) };
   }
 
@@ -184,8 +203,8 @@ export class AuthService {
       this.prisma.recoveryCode.deleteMany({ where: { accountId: principal.id, usedAt: null } }),
       ...codes.map((code) => this.prisma.recoveryCode.create({ data: { accountId: principal.id, codeHash: hashRecoveryCode(code, recoveryCodePepper()) } })),
       this.prisma.adminAccount.update({ where: { id: principal.id }, data: { twoFactorEnabled: true, twoFactorConfirmedAt: new Date() } }),
+      this.prisma.auditLog.create({ data: { actorType: principal.type, actorId: principal.id, action: 'auth.2fa.enable', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent } }),
     ]);
-    await this.audit({ actorType: principal.type, actorId: principal.id, action: 'auth.2fa.enable', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent });
     return { enabled: true, recoveryCodes: codes };
   }
 
@@ -198,8 +217,8 @@ export class AuthService {
       this.prisma.twoFactorSecret.updateMany({ where: { accountId: principal.id, isActive: true }, data: { isActive: false, disabledAt: new Date() } }),
       this.prisma.recoveryCode.deleteMany({ where: { accountId: principal.id } }),
       this.prisma.adminAccount.update({ where: { id: principal.id }, data: { twoFactorEnabled: false, twoFactorConfirmedAt: null } }),
+      this.prisma.auditLog.create({ data: { actorType: principal.type, actorId: principal.id, action: 'auth.2fa.disable', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent } }),
     ]);
-    await this.audit({ actorType: principal.type, actorId: principal.id, action: 'auth.2fa.disable', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent });
     return { enabled: false };
   }
 
@@ -212,8 +231,8 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.recoveryCode.deleteMany({ where: { accountId: principal.id, usedAt: null } }),
       ...codes.map((code) => this.prisma.recoveryCode.create({ data: { accountId: principal.id, codeHash: hashRecoveryCode(code, recoveryCodePepper()) } })),
+      this.prisma.auditLog.create({ data: { actorType: principal.type, actorId: principal.id, action: 'auth.2fa.recovery_codes.rotate', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent } }),
     ]);
-    await this.audit({ actorType: principal.type, actorId: principal.id, action: 'auth.2fa.recovery_codes.rotate', resource: 'admin_account', resourceId: principal.id, ip: context.ip, userAgent: context.userAgent });
     return { recoveryCodes: codes };
   }
 

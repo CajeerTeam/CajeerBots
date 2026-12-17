@@ -25,9 +25,11 @@ export class BotAccountsService {
     if (!canAccessCommunity(actor)) throw new ForbiddenException('Настройка bot credentials доступна только platform admin');
     if (data.tokenRef && !validBotTokenRef(data.provider, data.tokenRef, communityId)) throw new BadRequestException('Invalid provider token reference');
     try {
-      const account = await this.prisma.botAccount.create({ data: { communityId, ...defined(data) }, omit: { tokenRef: true } });
-      await this.audit(actor, 'bot_account.create', account.id, { communityId, provider: data.provider, mode: data.mode });
-      return account;
+      return await this.prisma.$transaction(async (tx) => {
+        const account = await tx.botAccount.create({ data: { communityId, ...defined(data) }, omit: { tokenRef: true } });
+        await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'bot_account.create', resource: 'bot_account', resourceId: account.id, metadata: { communityId, provider: data.provider, mode: data.mode } as never } });
+        return account;
+      });
     } catch (error) {
       if (isUniqueError(error)) throw new ConflictException('Bot account с таким community/provider/externalId уже существует');
       throw error;
@@ -41,20 +43,20 @@ export class BotAccountsService {
     actor: Principal,
   ) {
     if (!canAccessCommunity(actor)) throw new ForbiddenException('Изменение bot accounts доступно только platform admin');
-    const existing = await this.get(communityId, id);
-    if (data.tokenRef && !validBotTokenRef(existing.provider, data.tokenRef, communityId)) throw new BadRequestException('Invalid provider token reference');
-    const account = await this.prisma.botAccount.update({ where: { id }, data: defined(data), omit: { tokenRef: true } });
-    await this.audit(actor, 'bot_account.update', id, { communityId, fields: Object.keys(data) });
-    return account;
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.botAccount.findFirst({ where: { id, communityId } });
+      if (!existing) throw new NotFoundException('Bot account не найден');
+      if (data.tokenRef && !validBotTokenRef(existing.provider, data.tokenRef, communityId)) throw new BadRequestException('Invalid provider token reference');
+      const account = await tx.botAccount.update({ where: { id }, data: defined(data), omit: { tokenRef: true } });
+      await tx.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action: 'bot_account.update', resource: 'bot_account', resourceId: id, metadata: { communityId, fields: Object.keys(data) } as never } });
+      return account;
+    });
   }
 
   async setActive(communityId: string, id: string, isActive: boolean, actor: Principal) {
     return this.update(communityId, id, { isActive }, actor);
   }
 
-  private audit(actor: Principal, action: string, resourceId: string, metadata: Record<string, unknown>) {
-    return this.prisma.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action, resource: 'bot_account', resourceId, metadata: metadata as never } });
-  }
 }
 
 function defined<T extends Record<string, unknown>>(value: T): T {

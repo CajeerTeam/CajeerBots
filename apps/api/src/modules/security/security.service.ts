@@ -28,6 +28,7 @@ export class SecurityService {
         refreshTokenPepper: Boolean(process.env.REFRESH_TOKEN_PEPPER ?? process.env.API_TOKEN_PEPPER),
         passwordPepper: Boolean(process.env.PASSWORD_PEPPER ?? process.env.API_TOKEN_PEPPER),
         adminToken: Boolean(process.env.CAJEER_ADMIN_TOKEN),
+        dedicatedSecretEncryption: Boolean(process.env.SECRETS_ENCRYPTION_KEY),
       },
     };
   }

@@ -1,5 +1,5 @@
 import { Prisma } from '@cajeerbots/db';
-import { validBotTokenRef } from '@cajeerbots/security';
+import { isCommunityRoleScope, validBotTokenRef } from '@cajeerbots/security';
 
 const optionalJson = (value: unknown) => value === null ? Prisma.DbNull : value;
 const requiredJson = (value: unknown) => value === null ? Prisma.JsonNull : value;
@@ -7,6 +7,11 @@ const requiredJson = (value: unknown) => value === null ? Prisma.JsonNull : valu
 export async function restoreCommunitySnapshot(prisma: any, communityId: string, data: any, mode: 'dry-run' | 'apply') {
   for (const item of data.botAccounts ?? []) {
     if (item.tokenRef != null && (typeof item.tokenRef !== 'string' || !validBotTokenRef(item.provider, item.tokenRef, communityId))) throw new Error('Backup contains invalid or foreign bot token reference');
+  }
+  for (const role of data.roles ?? []) {
+    if ((role.permissions ?? []).some((scope: unknown) => typeof scope !== 'string' || !isCommunityRoleScope(scope))) {
+      throw new Error('Backup includes platform or tenant grant in a community role; sanitize the backup before restoring');
+    }
   }
   const plan = {
     mode,

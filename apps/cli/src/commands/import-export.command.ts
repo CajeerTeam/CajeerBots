@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { Command } from 'commander';
 import { Prisma, PrismaService, upsertInteractionCommand } from '@cajeerbots/db';
+import { isCommunityRoleScope } from '@cajeerbots/security';
 
 export function importExportCommand(): Command {
   const command = new Command('community').description('Import/export данных community');
@@ -41,6 +42,11 @@ export function importExportCommand(): Command {
 
   command.command('import').requiredOption('--community <id>', 'community id').requiredOption('--input <file>', 'файл JSON').option('--apply', 'применить импорт, без флага только dry-run').action(async (options: { community: string; input: string; apply?: boolean }) => {
     const data = JSON.parse(await readFile(options.input, 'utf8')) as { settings?: Array<{ key: string; value: unknown }>; roles?: Array<{ code: string; title: string; priority: number; permissions?: string[] }>; users?: Array<{ externalId: string; provider: 'telegram' | 'vk' | 'discord'; username?: string; displayName?: string; locale?: string; roles?: string[] }>; botAccounts?: Array<{ provider: 'telegram' | 'vk' | 'discord'; mode: 'polling' | 'webhook'; externalId?: string; username?: string; tokenRef?: string; isActive?: boolean }>; messageTemplates?: Array<{ key: string; locale: string; body: string; variables?: unknown; buttons?: unknown }>; interactionCommands?: Array<{ name: string; description: string; provider?: 'telegram' | 'vk' | 'discord' | null; type?: string; aliases?: string[]; scopes?: string[]; handler?: string; templateKey?: string | null; conversationCode?: string | null; cooldownSeconds?: number; isEnabled?: boolean; metadata?: unknown }>; interactionMenus?: Array<{ code: string; title: string; locale?: string; templateKey?: string | null; buttons: unknown; isActive?: boolean }>; callbackActions?: Array<{ code: string; title: string; handler?: string; scopes?: string[]; payload?: unknown; isActive?: boolean }>; conversationFlows?: Array<{ code: string; title: string; entryCommand?: string | null; steps: unknown; isActive?: boolean }> };
+    for (const role of data.roles ?? []) {
+      if ((role.permissions ?? []).some((scope) => !isCommunityRoleScope(scope))) {
+        throw new Error('Import rejected: community roles cannot contain platform or tenant privileges');
+      }
+    }
     if (!options.apply) {
       console.log(JSON.stringify({ applied: false, mode: 'dry-run', settings: data.settings?.length ?? 0 }, null, 2));
       return;

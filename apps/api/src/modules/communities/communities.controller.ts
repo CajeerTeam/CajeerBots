@@ -14,8 +14,8 @@ export class CommunitiesController {
 
   @Get()
   @RequireScopes(permissions.communitiesRead)
-  list() {
-    return this.communities.list();
+  list(@CurrentPrincipal() principal: Principal) {
+    return this.communities.list(principal);
   }
 
   @Get(':id')

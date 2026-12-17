@@ -12,11 +12,12 @@ export class AuditController {
 
   @Get()
   list(@Query('take') take?: string, @Query('action') action?: string) {
-    const limit = Math.min(Number(take ?? 50), 200);
+    const parsed = Number(take ?? 50);
+    const limit = Number.isSafeInteger(parsed) ? Math.min(Math.max(parsed, 1), 200) : 50;
     return this.prisma.auditLog.findMany({
       where: action ? { action } : {},
       orderBy: { createdAt: 'desc' },
-      take: Number.isFinite(limit) ? limit : 50,
+      take: limit,
     });
   }
 }

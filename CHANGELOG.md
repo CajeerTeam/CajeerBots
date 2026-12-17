@@ -1,3 +1,12 @@
+## 1.0.3 — Security Hardening
+
+- Enforce tenant-limited community listing and prohibit platform/tenant privilege injection into community roles, including seed, backup/import and migration of legacy role grants.
+- Enforce API-key delegation boundaries and prevent tenant-scoped session administration.
+- Make secret rotation/version history, settings history, user roles and bot-account changes atomic with audit events; keep credentials out of audit metadata.
+- Require a dedicated encryption key in production, with explicit opt-in legacy decryption only for controlled key migrations.
+- Remove unauthenticated development bypass from AdminTokenGuard; reject bad audit page sizes.
+- Add PostgreSQL security acceptance tests, 1.0.2 → 1.0.3 migration/rehearsal and versioned CI/release gates. GA is not claimed before complete rehearsal and signing.
+
 ## 1.0.2 — Stable Core Acceptance
 
 - Synchronize workspace, API/CLI, runtime and deployment versions; retain the existing dependency lockfile and database schema; migrate stock maintenance-job release targets without reseeding.

@@ -1,13 +1,9 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '@cajeerbots/db';
-import { decryptSecret, encryptSecret, maskSecret, type EncryptedSecretPayload, type Principal } from '@cajeerbots/security';
+import { decryptSecret, encryptSecret, type EncryptedSecretPayload, type Principal } from '@cajeerbots/security';
 
-interface SecretInput {
-  key: string;
-  value: string;
-  description?: string;
-  reason?: string;
-}
+interface SecretInput { key: string; value: string; description?: string; reason?: string }
+const secretMetadata = (key: string, reason?: string) => ({ key, ...(reason ? { reason } : {}) });
 
 @Injectable()
 export class SecretsService {
@@ -15,16 +11,14 @@ export class SecretsService {
 
   async list() {
     const secrets = await this.prisma.secret.findMany({
-      orderBy: { key: 'asc' },
-      select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },
+      orderBy: { key: 'asc' }, select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },
     });
     return secrets.map((secret) => ({ ...secret, ref: `secret:${secret.key}` }));
   }
 
   async get(key: string) {
     const secret = await this.prisma.secret.findUnique({
-      where: { key },
-      select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },
+      where: { key }, select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },
     });
     if (!secret) throw new NotFoundException('Secret не найден');
     return { ...secret, ref: `secret:${secret.key}` };
@@ -33,57 +27,53 @@ export class SecretsService {
   async reveal(key: string, actor: Principal) {
     const secret = await this.prisma.secret.findUnique({ where: { key } });
     if (!secret) throw new NotFoundException('Secret не найден');
+    // Never log even the prefix/suffix of a credential. Fail closed if audit fails.
     const value = this.decrypt({ algorithm: secret.algorithm as 'aes-256-gcm', ciphertext: secret.ciphertext, iv: secret.iv, authTag: secret.authTag });
-    await this.audit(actor, 'secret.reveal', secret.id, { key, masked: maskSecret(value) });
-    return { key, value, masked: maskSecret(value), version: secret.version };
+    await this.audit(actor, 'secret.reveal', secret.id, { key });
+    return { key, value, masked: '••••', version: secret.version };
   }
 
   async upsert(input: SecretInput, actor: Principal) {
     const encrypted = this.encrypt(input.value);
-    const existing = await this.prisma.secret.findUnique({ where: { key: input.key } });
-    if (!existing) {
-      const created = await this.prisma.secret.create({
-        data: { key: input.key, description: input.description, ...encrypted },
-        select: { id: true, key: true, description: true, version: true, createdAt: true, updatedAt: true, rotatedAt: true },
-      });
-      await this.audit(actor, 'secret.create', created.id, { key: created.key, reason: input.reason });
-      return { ...created, ref: `secret:${created.key}` };
+    // SERIALIZABLE guarantees each previous version is archived exactly once.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const existing = await tx.secret.findUnique({ where: { key: input.key } });
+          if (!existing) {
+            const created = await tx.secret.create({ data: { key: input.key, description: input.description, ...encrypted } });
+            await tx.auditLog.create({ data: auditData(actor, 'secret.create', created.id, secretMetadata(input.key, input.reason)) });
+            return secretView(created);
+          }
+          await tx.secretHistory.create({ data: {
+            secretId: existing.id, version: existing.version, algorithm: existing.algorithm,
+            ciphertext: existing.ciphertext, iv: existing.iv, authTag: existing.authTag,
+            actorId: actor.id, reason: input.reason,
+          } });
+          const updated = await tx.secret.update({
+            where: { id: existing.id },
+            data: { description: input.description ?? existing.description, ...encrypted, version: { increment: 1 }, rotatedAt: new Date() },
+          });
+          await tx.auditLog.create({ data: auditData(actor, 'secret.update', existing.id, secretMetadata(input.key, input.reason)) });
+          return secretView(updated);
+        }, { isolationLevel: 'Serializable' });
+      } catch (error) {
+        if (!isRetryable(error) || attempt === 3) throw error;
+      }
     }
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.secretHistory.create({
-        data: {
-          secretId: existing.id,
-          version: existing.version,
-          algorithm: existing.algorithm,
-          ciphertext: existing.ciphertext,
-          iv: existing.iv,
-          authTag: existing.authTag,
-          actorId: actor.id,
-          reason: input.reason,
-        },
-      });
-      await tx.secret.update({
-        where: { id: existing.id },
-        data: { description: input.description ?? existing.description, ...encrypted, version: { increment: 1 }, rotatedAt: new Date() },
-      });
-    });
-
-    const updated = await this.get(input.key);
-    await this.audit(actor, 'secret.update', existing.id, { key: input.key, reason: input.reason });
-    return updated;
+    throw new Error('Unreachable secret transaction state');
   }
 
-  rotate(key: string, input: Omit<SecretInput, 'key'>, actor: Principal) {
-    return this.upsert({ key, ...input }, actor);
-  }
+  rotate(key: string, input: Omit<SecretInput, 'key'>, actor: Principal) { return this.upsert({ key, ...input }, actor); }
 
   async remove(key: string, actor: Principal) {
-    const existing = await this.prisma.secret.findUnique({ where: { key }, select: { id: true, key: true } });
-    if (!existing) throw new NotFoundException('Secret не найден');
-    await this.prisma.secret.delete({ where: { key } });
-    await this.audit(actor, 'secret.delete', existing.id, { key });
-    return { deleted: true, key };
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.secret.findUnique({ where: { key }, select: { id: true, key: true } });
+      if (!existing) throw new NotFoundException('Secret не найден');
+      await tx.auditLog.create({ data: auditData(actor, 'secret.delete', existing.id, { key }) });
+      await tx.secret.delete({ where: { key } });
+      return { deleted: true, key };
+    });
   }
 
   async history(key: string) {
@@ -92,19 +82,38 @@ export class SecretsService {
     return secret.history.map((entry) => ({ id: entry.id, version: entry.version, actorId: entry.actorId, reason: entry.reason, createdAt: entry.createdAt }));
   }
 
-  private encrypt(value: string) {
-    const key = process.env.SECRETS_ENCRYPTION_KEY ?? process.env.JWT_SECRET;
-    if (!key) throw new BadRequestException('SECRETS_ENCRYPTION_KEY или JWT_SECRET должен быть задан');
-    return encryptSecret(value, key);
-  }
-
+  private encrypt(value: string) { return encryptSecret(value, secretEncryptionKey()); }
   private decrypt(payload: EncryptedSecretPayload) {
-    const key = process.env.SECRETS_ENCRYPTION_KEY ?? process.env.JWT_SECRET;
-    if (!key) throw new BadRequestException('SECRETS_ENCRYPTION_KEY или JWT_SECRET должен быть задан');
-    return decryptSecret(payload, key);
+    try { return decryptSecret(payload, secretEncryptionKey()); }
+    catch (error) {
+      const legacy = process.env.LEGACY_SECRETS_ENCRYPTION_KEY;
+      if (!legacy) throw error;
+      return decryptSecret(payload, legacy);
+    }
   }
-
   private audit(actor: Principal, action: string, resourceId: string, metadata: Record<string, unknown>) {
-    return this.prisma.auditLog.create({ data: { actorId: actor.id, actorType: actor.type, action, resource: 'secret', resourceId, metadata: metadata as never } });
+    return this.prisma.auditLog.create({ data: auditData(actor, action, resourceId, metadata) });
   }
+}
+
+function secretView(secret: { id: string; key: string; description: string | null; version: number; createdAt: Date; updatedAt: Date; rotatedAt: Date | null }) {
+  return { id: secret.id, key: secret.key, description: secret.description, version: secret.version,
+    createdAt: secret.createdAt, updatedAt: secret.updatedAt, rotatedAt: secret.rotatedAt, ref: `secret:${secret.key}` };
+}
+
+function auditData(actor: Principal, action: string, resourceId: string, metadata: Record<string, unknown>) {
+  return { actorId: actor.id, actorType: actor.type, action, resource: 'secret', resourceId, metadata: metadata as never };
+}
+
+function secretEncryptionKey(): string {
+  const key = process.env.SECRETS_ENCRYPTION_KEY;
+  if (key) return key;
+  if (process.env.NODE_ENV === 'production') throw new BadRequestException('SECRETS_ENCRYPTION_KEY обязателен для production (JWT_SECRET нельзя использовать для шифрования)');
+  const fallback = process.env.JWT_SECRET;
+  if (!fallback) throw new BadRequestException('SECRETS_ENCRYPTION_KEY не задан');
+  return fallback;
+}
+
+function isRetryable(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && ['P2034', 'P2002'].includes((error as { code?: string }).code ?? '');
 }
