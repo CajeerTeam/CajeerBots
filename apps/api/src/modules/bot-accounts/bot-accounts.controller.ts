@@ -5,7 +5,7 @@ import { RequireScopes } from '../shared/scopes.decorator.js';
 import { ScopedAuthGuard } from '../shared/scoped-auth.guard.js';
 import { parseBody } from '../shared/zod.js';
 import { BotAccountsService } from './bot-accounts.service.js';
-import { createBotAccountSchema, updateBotAccountSchema } from './bot-accounts.schemas.js';
+import { connectBotSchema, replaceBotCredentialSchema, createBotAccountSchema, updateBotAccountSchema } from './bot-accounts.schemas.js';
 
 @Controller('communities/:communityId/bot-accounts')
 @UseGuards(ScopedAuthGuard)
@@ -22,6 +22,18 @@ export class BotAccountsController {
   @RequireScopes(permissions.botAccountsRead)
   get(@Param('communityId') communityId: string, @Param('id') id: string) {
     return this.accounts.get(communityId, id);
+  }
+
+  @Post('connect')
+  @RequireScopes(permissions.botAccountsWrite)
+  connect(@Param('communityId') communityId: string, @Body() body: unknown, @CurrentPrincipal() principal: Principal) {
+    return this.accounts.connect(communityId, parseBody(connectBotSchema, body), principal);
+  }
+
+  @Post(':id/credentials')
+  @RequireScopes(permissions.botAccountsWrite)
+  replaceCredentials(@Param('communityId') communityId: string, @Param('id') id: string, @Body() body: unknown, @CurrentPrincipal() principal: Principal) {
+    return this.accounts.replaceCredentials(communityId, id, parseBody(replaceBotCredentialSchema, body), principal);
   }
 
   @Post()

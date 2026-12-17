@@ -1,3 +1,12 @@
+## [1.0.9] — Bot Management (2026-12-18)
+
+- Working Management Console bot management: provider-verified connection, enable/disable, update mode/name, credential rotation and runtime heartbeat/webhook diagnostics.
+- Telegram `getMe`, Discord `/users/@me` and VK group Long Poll/Callback API are called server-side to verify bot identity and required transport permission before persisting a credential.
+- Create a disabled bot, encrypted AES-256-GCM secret and audit entry in **one PostgreSQL transaction**; credential rotation verifies the same provider identity, changes the live token reference atomically and retires unused managed secrets.
+- Strict same-origin and refresh-bound CSRF checks protect a closed allowlist of mutating console routes; credentials never appear in JSON responses, browser storage or audit metadata.
+- Add real HTTP integration tests for the console, provider verification tests, PostgreSQL bot-management E2E and direct 1.0.8 → 1.0.9 release rehearsal with backup/restore.
+- **Release promotion still requires complete CI, real provider credentials, PostgreSQL E2E, Docker rehearsal and an independently verified signed bundle.**
+
 ## [1.0.8] — Console Core
 
 - Реальная Management Console: защищённая авторизация с TOTP/recovery code, автоматическая refresh rotation, выход и CSRF, ограничения same-origin.

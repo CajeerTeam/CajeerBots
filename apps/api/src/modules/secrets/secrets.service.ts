@@ -82,7 +82,7 @@ export class SecretsService {
     return secret.history.map((entry) => ({ id: entry.id, version: entry.version, actorId: entry.actorId, reason: entry.reason, createdAt: entry.createdAt }));
   }
 
-  private encrypt(value: string) { return encryptSecret(value, secretEncryptionKey()); }
+  private encrypt(value: string) { return encryptSecretForStorage(value); }
   private decrypt(payload: EncryptedSecretPayload) {
     try { return decryptSecret(payload, secretEncryptionKey()); }
     catch (error) {
@@ -117,3 +117,6 @@ function secretEncryptionKey(): string {
 function isRetryable(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && ['P2034', 'P2002'].includes((error as { code?: string }).code ?? '');
 }
+
+// Use the same production encryption policy for bot credentials and operator-managed secrets.
+export function encryptSecretForStorage(value: string) { return encryptSecret(value, secretEncryptionKey()); }

@@ -1,6 +1,6 @@
 const base = '/console';
 const app = document.querySelector('#app');
-const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', sessions: 'Сеансы', profile: 'Профиль' });
+const routes = Object.freeze({ overview: 'Обзор', communities: 'Сообщества', bots: 'Боты', sessions: 'Сеансы', profile: 'Профиль' });
 let session = null;
 let communityId = null;
 let requestCounter = 0;
@@ -100,7 +100,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.8'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.9'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact'));
@@ -110,6 +110,7 @@ function renderShell(route) {
   const alive = () => requestId === requestCounter && session !== null;
   if (route === 'overview') renderOverview(content, alive);
   else if (route === 'communities') renderCommunities(content, alive);
+  else if (route === 'bots') renderBots(content, alive);
   else if (route === 'sessions') renderSessions(content, alive);
   else renderProfile(content);
 }
@@ -172,6 +173,131 @@ async function renderCommunities(target, alive) {
     } catch (reason) { if (alive()) { details.replaceChildren(node('h2', '', 'Подключённые боты')); showError(details, reason.message); } }
   }
   select.addEventListener('change', loadBots); await loadBots();
+}
+async function mutateBot(path, method, payload) {
+  // Refresh-bound CSRF may rotate during this call; never cache the token.
+  const current = await api('session');
+  return api(`bots/${path}`, { method, csrf: current.csrfToken, body: JSON.stringify(payload) });
+}
+function formRow(label, input) {
+  const wrapper = node('label', 'field'); wrapper.append(node('span', '', label), input); return wrapper;
+}
+function formSelect(options) {
+  const select = node('select', 'select');
+  for (const [value, text] of options) { const opt = node('option', '', text); opt.value = value; select.append(opt); }
+  return select;
+}
+function runtimeLabel(account, status) {
+  if (!account.isActive) return 'Выключен';
+  if (!status?.runtime) return 'Ожидание запуска';
+  if (status.runtime.stale) return 'Нет heartbeat';
+  return `${whenEmpty(status.runtime.status)}${status.runtime.error ? ' · ошибка подключения' : ''}`;
+}
+async function renderBots(target, alive) {
+  target.append(heading('Управление ботами', 'Подключение Telegram, VK и Discord, изменение настроек, ротация credentials и диагностика runtime.'));
+  const root = node('div', 'stack'); target.append(root); loading(root);
+  let communities;
+  try { communities = await api('data/communities'); }
+  catch (error) { if (alive()) { root.replaceChildren(); showError(root, error.message); } return; }
+  if (!alive()) return;
+  if (!Array.isArray(communities)) { root.replaceChildren(); showError(root, 'Некорректный список сообществ'); return; }
+  root.replaceChildren();
+  if (!communities.length) { root.append(node('p', 'notice', 'Нет доступных сообществ.')); return; }
+  if (!communities.some(c => c.id === communityId)) communityId = communities[0].id;
+  const selector = card('Сообщество');
+  const communitySelect = formSelect(communities.map(c => [c.id, whenEmpty(c.title, c.slug)]));
+  communitySelect.value = communityId;
+  selector.append(communitySelect); root.append(selector);
+
+  const add = card('Подключить нового бота');
+  const form = node('form', 'bot-form');
+  const provider = formSelect([['telegram','Telegram'],['vk','VK'],['discord','Discord']]); provider.name = 'provider';
+  const mode = formSelect([['polling','Polling / Gateway'],['webhook','Webhook / Callback']]); mode.name = 'mode';
+  const id = node('input'); id.name = 'externalId'; id.placeholder = 'Числовой ID сообщества VK'; id.maxLength = 120;
+  const token = node('input'); token.name = 'token'; token.type = 'password'; token.autocomplete = 'new-password'; token.required = true; token.minLength = 8; token.maxLength = 2048;
+  const providerField = formRow('Платформа', provider);
+  const modeField = formRow('Режим подключения', mode);
+  const idField = formRow('ID сообщества VK', id);
+  function updateForm() { idField.hidden = provider.value !== 'vk'; mode.querySelector('option[value="webhook"]').disabled = provider.value === 'discord'; if (provider.value === 'discord') mode.value = 'polling'; }
+  provider.addEventListener('change', updateForm); updateForm();
+  const msg = node('p', 'form-error'); msg.setAttribute('role','status');
+  const submit = node('button', 'btn primary', 'Проверить и подключить'); submit.type = 'submit';
+  form.append(providerField, modeField, idField, formRow('Bot token (не сохраняется в браузере)', token),
+    node('p', 'muted small-text', 'Проверка выполняется у провайдера. Новый бот создаётся выключенным; включите его после проверки настроек.'), msg, submit);
+  add.append(form); root.append(add);
+  const list = card('Подключённые боты'); root.append(list);
+  const selectedCommunity = () => communitySelect.value;
+  let fetchSerial = 0;
+  async function loadBots() {
+    const serial = ++fetchSerial; communityId = selectedCommunity();
+    list.replaceChildren(node('h2', '', 'Подключённые боты'), node('p', 'muted', 'Загрузка…'));
+    try {
+      const [accounts, statuses] = await Promise.all([
+        api(`data/communities/${encodeURIComponent(communityId)}/bot-accounts`),
+        api(`data/communities/${encodeURIComponent(communityId)}/bot-runtime/status`).catch(() => null),
+      ]);
+      if (!alive() || serial !== fetchSerial || communityId !== selectedCommunity()) return;
+      list.replaceChildren(); const title = node('div', 'section-heading'); title.append(node('h2', '', 'Подключённые боты'), button('Обновить состояние', loadBots, 'btn outline compact')); list.append(title);
+      if (!Array.isArray(accounts)) return showError(list, 'Некорректный ответ API');
+      if (statuses === null) list.append(node('p', 'notice', 'Состояние Bot Runtime недоступно для ваших прав или сервис не отвечает.'));
+      if (!accounts.length) return list.append(node('p', 'muted', 'Ботов пока нет. Подключите первого выше.'));
+      const byId = new Map((Array.isArray(statuses) ? statuses : []).map(x => [x.accountId, x]));
+      for (const account of accounts) {
+        const line = node('section', 'bot-entry');
+        const top = node('div', 'bot-heading'); const info = node('div', 'row-text');
+        info.append(node('strong', '', whenEmpty(account.username, account.externalId ?? account.provider)), node('span', 'muted', `${account.provider} · ID: ${whenEmpty(account.externalId, '—')} · ${account.mode}`));
+        const state = runtimeLabel(account, byId.get(account.id));
+        top.append(info, chip(state, account.isActive && byId.get(account.id)?.runtime?.status === 'running' && !byId.get(account.id)?.runtime?.stale));
+        line.append(top);
+        const actions = node('div', 'bot-actions');
+        const actionError = node('p', 'form-error'); actionError.setAttribute('role', 'status');
+        const toggle = button(account.isActive ? 'Выключить' : 'Включить', async () => {
+          actionError.textContent = ''; toggle.disabled = true;
+          try { await mutateBot(`${communityId}/${account.id}/${account.isActive ? 'disable' : 'enable'}`, 'POST', {}); await loadBots(); }
+          catch (error) { actionError.textContent = error.message; toggle.disabled = false; }
+        }, account.isActive ? 'btn outline compact' : 'btn primary compact');
+        const expand = node('details', 'bot-details'); expand.append(node('summary', '', 'Настройки и credentials'));
+        const editor = node('form', 'bot-form compact-form');
+        const editMode = formSelect([['polling','Polling / Gateway'],['webhook','Webhook / Callback']]); editMode.value = account.mode;
+        if (account.provider === 'discord') editMode.querySelector('option[value="webhook"]').disabled = true;
+        const username = node('input'); username.value = account.username ?? ''; username.maxLength = 120;
+        const editError = node('p', 'form-error'); editError.setAttribute('role','status');
+        const save = node('button', 'btn compact', 'Сохранить настройки'); save.type = 'submit';
+        editor.append(formRow('Режим', editMode), formRow('Название', username), editError, save);
+        editor.addEventListener('submit', async event => {
+          event.preventDefault(); editError.textContent = ''; save.disabled = true;
+          try { await mutateBot(`${communityId}/${account.id}`, 'PATCH', { mode: editMode.value, username: username.value }); await loadBots(); }
+          catch (error) { editError.textContent = error.message; save.disabled = false; }
+        });
+        const rotate = node('form', 'bot-form compact-form');
+        const newToken = node('input'); newToken.type = 'password'; newToken.required = true; newToken.minLength = 8; newToken.maxLength = 2048; newToken.autocomplete = 'new-password';
+        const rotateError = node('p', 'form-error'); rotateError.setAttribute('role', 'status');
+        const rotateButton = node('button', 'btn outline compact', 'Проверить и заменить токен'); rotateButton.type = 'submit';
+        rotate.append(formRow('Новый bot token', newToken), node('p', 'muted small-text', 'Токен нового владельца не допускается. Смена credential приведёт к переподключению runtime.'), rotateError, rotateButton);
+        rotate.addEventListener('submit', async event => {
+          event.preventDefault(); rotateError.textContent = ''; rotateButton.disabled = true;
+          try { await mutateBot(`${communityId}/${account.id}/credentials`, 'POST', { token: newToken.value }); newToken.value = ''; await loadBots(); }
+          catch (error) { rotateError.textContent = error.message; rotateButton.disabled = false; }
+        });
+        expand.append(editor, rotate);
+        if (account.mode === 'webhook') {
+          const webhookInfo = node('div', 'muted small-text', 'Webhook URL загружается из Bot Runtime.'); expand.append(webhookInfo);
+          api(`data/communities/${encodeURIComponent(communityId)}/bot-runtime/accounts/${encodeURIComponent(account.id)}/webhook-url`)
+            .then(info => { if (alive()) webhookInfo.textContent = `Webhook URL: ${whenEmpty(info?.url, '—')}`; })
+            .catch(() => { if (alive()) webhookInfo.textContent = 'Webhook URL недоступен'; });
+        }
+        actions.append(toggle, expand); line.append(actions, actionError); list.append(line);
+      }
+    } catch (error) { if (alive() && serial === fetchSerial) { list.replaceChildren(node('h2', '', 'Подключённые боты')); showError(list, error.message); } }
+  }
+  communitySelect.addEventListener('change', loadBots);
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); msg.textContent = ''; submit.disabled = true;
+    const payload = { provider: provider.value, mode: mode.value, token: token.value, ...(provider.value === 'vk' ? { externalId: id.value.trim() } : {}) };
+    try { await mutateBot(`${selectedCommunity()}/connect`, 'POST', payload); token.value = ''; msg.textContent = 'Токен проверен, бот создан выключенным.'; await loadBots(); }
+    catch (error) { msg.textContent = error.message; } finally { token.value = ''; submit.disabled = false; }
+  });
+  await loadBots();
 }
 async function renderSessions(target, alive) {
   target.append(heading('Сеансы', 'Реальные административные сессии из Auth API.'));

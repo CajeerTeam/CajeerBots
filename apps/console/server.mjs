@@ -76,10 +76,10 @@ async function readJson(request) {
   }
   try { return JSON.parse(body); } catch { const error = new Error('Invalid JSON'); error.status = 400; throw error; }
 }
-async function requestApi(api, route, method = 'GET', body, token) {
+async function requestApi(api, route, method = 'GET', body, token, timeoutMs = 8000) {
   const url = new URL(route, api);
   const response = await fetch(url, {
-    method, redirect: 'manual', signal: AbortSignal.timeout(8000),
+    method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
     headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
@@ -101,7 +101,7 @@ async function authenticated(config, response, jar, path) {
   if (!jar[REFRESH_COOKIE]) return null;
   if (jar[ACCESS_COOKIE]) {
     const result = await requestApi(config.api, path, 'GET', undefined, jar[ACCESS_COOKIE]);
-    if (result.status !== 401) return { ...result, csrfToken: csrfFor(jar[REFRESH_COOKIE]) };
+    if (result.status !== 401) return { ...result, csrfToken: csrfFor(jar[REFRESH_COOKIE]), accessToken: jar[ACCESS_COOKIE] };
   }
   const rotated = await requestApi(config.api, '/api/auth/refresh', 'POST', { refreshToken: jar[REFRESH_COOKIE] });
   if (![200, 201].includes(rotated.status) || !rotated.data?.accessToken || !rotated.data?.refreshToken) {
@@ -110,7 +110,7 @@ async function authenticated(config, response, jar, path) {
   }
   attachSession(response, rotated.data, config.secure);
   const result = await requestApi(config.api, path, 'GET', undefined, rotated.data.accessToken);
-  return { ...result, csrfToken: csrfFor(rotated.data.refreshToken) };
+  return { ...result, csrfToken: csrfFor(rotated.data.refreshToken), accessToken: rotated.data.accessToken };
 }
 function permittedDataRoute(path) {
   if (path === '/communities') return '/api/communities';
@@ -118,9 +118,43 @@ function permittedDataRoute(path) {
   if (path === '/sessions') return '/api/auth/sessions';
   if (path === '/system') return '/api/system/report';
   const match = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-accounts$/.exec(path);
-  return match ? `/api/communities/${match[1]}/bot-accounts` : null;
+  if (match) return `/api/communities/${match[1]}/bot-accounts`;
+  const runtime = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-runtime\/status$/.exec(path);
+  if (runtime) return `/api/communities/${runtime[1]}/bot-runtime/status`;
+  const webhook = /^\/communities\/([A-Za-z0-9_-]{1,80})\/bot-runtime\/accounts\/([A-Za-z0-9_-]{1,80})\/webhook-url$/.exec(path);
+  return webhook ? `/api/communities/${webhook[1]}/bot-runtime/accounts/${webhook[2]}/webhook-url` : null;
 }
-const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/sessions', '/console/profile']);
+// A closed route table prevents the console from becoming an arbitrary authenticated API proxy.
+function permittedBotMutation(path, method, body) {
+  const base = /^\/([A-Za-z0-9_-]{1,80})\/([A-Za-z0-9_-]{1,80})(?:\/(credentials|enable|disable))?$/.exec(path);
+  const connect = /^\/([A-Za-z0-9_-]{1,80})\/connect$/.exec(path);
+  if (connect && method === 'POST' && exactFields(body, ['provider', 'mode', 'externalId', 'token'], ['provider', 'token']) &&
+      ['telegram','vk','discord'].includes(body.provider) && ['polling','webhook'].includes(body.mode ?? 'polling') && validToken(body.token) &&
+      (body.externalId === undefined || (typeof body.externalId === 'string' && body.externalId.length <= 120))) {
+    return { route: `/api/communities/${connect[1]}/bot-accounts/connect`, method: 'POST', body };
+  }
+  if (!base) return null;
+  const [, communityId, accountId, operation] = base;
+  const route = `/api/communities/${communityId}/bot-accounts/${accountId}`;
+  if (!operation && method === 'PATCH' && exactFields(body, ['mode', 'username'], []) && Object.keys(body).length > 0 &&
+      (body.mode === undefined || ['polling','webhook'].includes(body.mode)) &&
+      (body.username === undefined || (typeof body.username === 'string' && body.username.length <= 120))) {
+    return { route, method: 'PATCH', body };
+  }
+  if (operation === 'credentials' && method === 'POST' && exactFields(body, ['token'], ['token']) && validToken(body.token)) {
+    return { route: `${route}/credentials`, method: 'POST', body };
+  }
+  if (['enable','disable'].includes(operation) && method === 'POST' && exactFields(body, [], [])) {
+    return { route: `${route}/${operation}`, method: 'POST' };
+  }
+  return null;
+}
+function validToken(value) { return typeof value === 'string' && value.length >= 8 && value.length <= 2048 && !/[\s\x00-\x1f\x7f]/.test(value); }
+function exactFields(body, fields, required) {
+  return body !== null && typeof body === 'object' && !Array.isArray(body) &&
+    Object.keys(body).every(key => fields.includes(key)) && required.every(key => Object.hasOwn(body, key));
+}
+const allowedPages = new Set(['/console/', '/console/login', '/console/overview', '/console/communities', '/console/bots', '/console/sessions', '/console/profile']);
 const allowedAssets = new Set(['/console/app.js', '/console/styles.css']);
 async function serveStatic(response, pathname) {
   const asset = allowedPages.has(pathname) ? 'index.html' : allowedAssets.has(pathname) ? pathname.split('/').pop() : null;
@@ -149,7 +183,7 @@ export function createConsoleHandler(env = process.env) {
     const pathname = url.pathname;
     if (pathname === '/') { response.writeHead(302, { location: '/console/', 'cache-control': 'no-store' }); response.end(); return; }
     if (!pathname.startsWith('/console/')) return fail(response, 404, 'Not found');
-    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') return fail(response, 405, 'Method not allowed');
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST' && request.method !== 'PATCH') return fail(response, 405, 'Method not allowed');
     if (!pathname.startsWith('/console/api/')) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return fail(response, 405, 'Method not allowed');
       return serveStatic(response, pathname);
@@ -157,7 +191,7 @@ export function createConsoleHandler(env = process.env) {
     if (request.method === 'HEAD') return fail(response, 405, 'Method not allowed');
     const jar = cookies(request);
     try {
-      if (request.method === 'POST') {
+      if (request.method === 'POST' || request.method === 'PATCH') {
         if (request.headers.origin !== config.origin || request.headers['sec-fetch-site'] === 'cross-site') return fail(response, 403, 'Origin denied');
       }
       if (pathname === '/console/api/session/login' && request.method === 'POST') {
@@ -185,6 +219,18 @@ export function createConsoleHandler(env = process.env) {
         if (!result) return fail(response, 401, 'Not authenticated');
         if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
         return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
+      }
+      if (pathname.startsWith('/console/api/bots/') && ['POST', 'PATCH'].includes(request.method)) {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const body = await readJson(request);
+        const mutation = permittedBotMutation(pathname.slice('/console/api/bots'.length), request.method, body);
+        if (!mutation) return fail(response, 400, 'Invalid bot operation');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, mutation.route, mutation.method, mutation.body, auth.accessToken, 20000);
+        return send(response, result.status, result.data);
       }
       if (request.method === 'GET' && pathname.startsWith('/console/api/data/')) {
         const route = permittedDataRoute(pathname.slice('/console/api/data'.length));

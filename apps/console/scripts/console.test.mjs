@@ -5,6 +5,9 @@ import { once } from 'node:events';
 import { createConsoleHandler } from '../server.mjs';
 import { spawnSync } from 'node:child_process';
 
+const initialBuild = spawnSync(process.execPath, ['scripts/build.mjs'], { cwd: new URL('../', import.meta.url), encoding: 'utf8' });
+assert.equal(initialBuild.status, 0, initialBuild.stderr);
+
 function listen(server) { return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`))); }
 function close(server) { return new Promise(resolve => server.close(resolve)); }
 function cookieJar(response, jar) { for (const header of response.headers.getSetCookie()) { const entry = header.split(';')[0]; const i = entry.indexOf('='); jar[entry.slice(0,i)] = entry.slice(i+1); } }
@@ -36,7 +39,7 @@ test('Console Core: login, refresh rotation, RBAC proxy, sessions, CSRF, logout 
     if (req.url==='/api/communities/com-1/bot-accounts') return send(200,[{id:'bot-1',provider:'telegram',isActive:true}]);
     if (req.url==='/api/auth/sessions') return send(200,[{id:'ses-1',accountId:'admin-1',expiresAt:new Date(Date.now()+86400e3).toISOString()}]);
     if (req.url==='/api/health') return send(200,{status:'ok',checks:{database:{status:'ok'}}});
-    if (req.url==='/api/system/report') return send(200,{version:'1.0.8'});
+    if (req.url==='/api/system/report') return send(200,{version:'1.0.9'});
     return send(404,{message:'not found'});
   });
   const apiUrl=await listen(upstream); t.after(()=>close(upstream));
@@ -80,4 +83,54 @@ test('Console assets build and Node syntax are production executable',()=>{
     const result=spawnSync(process.execPath,['--check',file],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
     assert.equal(result.status,0,result.stderr);
   }
+});
+
+test('Bot Management: authenticated create, rotate, edit, enable/disable, RBAC, Origin and CSRF', async t => {
+  const requests = [];
+  let permissionDenied = false;
+  const backend = createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const raw=Buffer.concat(chunks).toString();const body=raw?JSON.parse(raw):null;
+    requests.push({path:req.url,method:req.method,body,authorization:req.headers.authorization});
+    const send=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+    if(req.url==='/api/auth/login')return send(200,{accessToken:'access-9',refreshToken:'refresh-9',account,accessTokenExpiresAt:new Date(Date.now()+3600e3).toISOString(),refreshTokenExpiresAt:new Date(Date.now()+86400e3).toISOString()});
+    if(req.headers.authorization!=='Bearer access-9')return send(401,{message:'Invalid login'});
+    if(req.url==='/api/auth/me')return send(200,{account,principal});
+    if(permissionDenied)return send(403,{message:'Access denied'});
+    if(req.url==='/api/communities/com-1/bot-runtime/status')return send(200,[{accountId:'bot-1',runtime:{status:'running',stale:false}}]);
+    if(req.url==='/api/communities/com-1/bot-runtime/accounts/bot-1/webhook-url')return send(200,{url:'https://bot.example.org/runtime/webhooks/telegram/bot-1'});
+    if(req.url==='/api/communities/com-1/bot-accounts/connect'&&req.method==='POST')return send(201,{id:'bot-1',provider:body.provider,externalId:'123',isActive:false});
+    if(req.url==='/api/communities/com-1/bot-accounts/bot-1/credentials'&&req.method==='POST')return send(201,{id:'bot-1',isActive:true});
+    if(req.url==='/api/communities/com-1/bot-accounts/bot-1'&&req.method==='PATCH')return send(200,{id:'bot-1',mode:body.mode});
+    if(/^\/api\/communities\/com-1\/bot-accounts\/bot-1\/(enable|disable)$/.test(req.url))return send(201,{id:'bot-1',isActive:req.url.endsWith('enable')});
+    return send(404,{message:'not found'});
+  });
+  const apiUrl=await listen(backend);t.after(()=>close(backend));
+  const listener=createServer();const origin=await listen(listener);t.after(()=>close(listener));
+  listener.on('request',createConsoleHandler({CONSOLE_PUBLIC_ORIGIN:origin,CONSOLE_API_URL:apiUrl,CONSOLE_ALLOW_INSECURE_COOKIES:'true'}));
+  const request=(path,init={})=>fetch(origin+path,{redirect:'manual',...init});
+  const jar={};
+  let res=await request('/console/api/session/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({email:account.email,password:'correct-password'})});
+  assert.equal(res.status,200);cookieJar(res,jar);
+  res=await request('/console/api/session',{headers:{cookie:cookieHeader(jar)}});assert.equal(res.status,200);
+  const csrf=(await res.json()).csrfToken;
+  const action=(path,method,body,headers={})=>request('/console/api/bots/'+path,{method,headers:{origin,cookie:cookieHeader(jar),'x-csrf-token':csrf,'content-type':'application/json',...headers},body:JSON.stringify(body)});
+  res=await request('/console/bots');assert.equal(res.status,200);
+  for(const path of ['/console/api/data/communities/com-1/bot-runtime/status','/console/api/data/communities/com-1/bot-runtime/accounts/bot-1/webhook-url']){
+    res=await request(path,{headers:{cookie:cookieHeader(jar)}});assert.equal(res.status,200,path);
+  }
+  res=await action('com-1/connect','POST',{provider:'telegram',mode:'polling',token:'long-token-not-a-real-credential'});assert.equal(res.status,201);
+  assert(!JSON.stringify(await res.json()).includes('long-token'));
+  res=await action('com-1/bot-1/credentials','POST',{token:'replacement-token'});assert.equal(res.status,201);
+  res=await action('com-1/bot-1','PATCH',{mode:'webhook',username:'Test Bot'});assert.equal(res.status,200);
+  for(const operation of ['enable','disable']){res=await action('com-1/bot-1/'+operation,'POST',{});assert.equal(res.status,201);}
+  assert.equal(requests.filter(r=>r.path.includes('/bot-accounts/')&&r.method!=='GET').length,5);
+  assert(requests.every(r=>!r.path.includes('bot-accounts/')||r.authorization==='Bearer access-9'));
+  res=await action('com-1/connect','POST',{provider:'telegram',token:'token-token',isActive:true});assert.equal(res.status,400);
+  res=await action('com-1/bot-1','PATCH',{tokenRef:'env:JWT_SECRET'});assert.equal(res.status,400);
+  res=await action('com-1/bot-1/enable','POST',{}, {'origin':'https://evil.example'});assert.equal(res.status,403);
+  res=await action('com-1/bot-1/enable','POST',{}, {'x-csrf-token':'invalid'});assert.equal(res.status,403);
+  res=await action('../secrets','POST',{value:'bad'});assert.equal(res.status,404);
+  permissionDenied=true;res=await action('com-1/bot-1/disable','POST',{});assert.equal(res.status,403);
+  assert(!requests.some(r=>r.path.includes('secrets')));
 });

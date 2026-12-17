@@ -1,6 +1,6 @@
-# CajeerBots — 1.0.7
+# CajeerBots — 1.0.9
 
-Русскоязычная self-hosted платформа TypeScript для Telegram, VK и Discord. Production GA candidate: проверяемый подписанный выпуск и отдельные команды GA-развёртывания; Limited Production pilot также поддерживается. Публичный GA требует фактического прохождения CI, rehearsal и эксплуатационного допуска. Функции RC сохраняются. Публикация и pilot разрешены после полного CI и rehearsal. См. [ROADMAP](ROADMAP.md) и [отчёт проверки](RELEASE_VALIDATION_1.0.7.md).
+Русскоязычная self-hosted платформа TypeScript для Telegram, VK и Discord. Версия 1.0.9 добавляет Bot Management в Management Console: проверенное подключение ботов, управление состоянием и безопасную ротацию токенов. Production GA candidate: проверяемый подписанный выпуск и отдельные команды GA-развёртывания; Limited Production pilot также поддерживается. Публичный GA требует фактического прохождения CI, rehearsal и эксплуатационного допуска. Функции RC сохраняются. Публикация и pilot разрешены после полного CI и rehearsal. См. [ROADMAP](ROADMAP.md) и [валидацию 1.0.9](RELEASE_VALIDATION_1.0.9.md).
 
 ## Обязательный lockfile
 
@@ -24,6 +24,7 @@ pnpm test:stabilization
 pnpm test:security-hardening
 pnpm test:runtime-reliability
 pnpm test:release-automation
+pnpm test:bot-management
 pnpm test:e2e
 ```
 
@@ -63,7 +64,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml build
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d --wait
 ```
 
-Сервисы используют один образ `cajeerbots:1.0.7`. Сначала запускаются PostgreSQL и Redis, затем `migrate` выполняет `prisma migrate deploy` и идемпотентный seed. После успешной миграции запускается API, затем bot-runtime и worker. API и bot-runtime публикуются только на localhost. Worker health доступен внутри сети Compose.
+Сервисы используют один образ `cajeerbots:1.0.9`. Сначала запускаются PostgreSQL и Redis, затем `migrate` выполняет `prisma migrate deploy` и идемпотентный seed. После успешной миграции запускается API, затем bot-runtime и worker. API и bot-runtime публикуются только на localhost. Worker health доступен внутри сети Compose.
 
 ```bash
 curl --fail http://127.0.0.1:3000/api/health
@@ -86,6 +87,15 @@ docker compose --env-file .env.production -f docker-compose.prod.yml exec -T api
 
 `pnpm rehearsal:production BASELINE_IMAGE TARGET_IMAGE REPORT [COUNT] [CONCURRENCY] PATCH_BASELINE_IMAGE PREVIOUS_106_IMAGE` запускает отдельные Compose-проекты, проверяет фактический upgrade RC6, 1.0.0 и 1.0.6 → 1.0.7, восстановление данных и новые записи после обновления. Требуется `CAJEER_REHEARSAL_ISOLATED=1`. Операции полного backup/restore: `pnpm instance:backup`, `instance:verify`, `instance:restore`, `instance:start`, `instance:upgrade`. См. [руководство](RELEASE_VALIDATION_1.0.7.md).
 
-## Management Console (1.0.8)
+## Management Console (1.0.9)
 
-Новая панель доступна по `https://<ваш-домен>/console/` после запуска сервиса `console` с профилем `--profile console` и настройки HTTPS reverse proxy. Пример production конфигурации: `docker/nginx/cajeerbots.conf`. В development допускается `http://127.0.0.1:4173/console/`. Полная процедура: [RELEASE_VALIDATION_1.0.8.md](RELEASE_VALIDATION_1.0.8.md).
+Новая панель доступна по `https://<ваш-домен>/console/` после запуска сервиса `console` с профилем `--profile console` и настройки HTTPS reverse proxy. Пример production конфигурации: `docker/nginx/cajeerbots.conf`. В development допускается `http://127.0.0.1:4173/console/`. Полная процедура: [RELEASE_VALIDATION_1.0.9.md](RELEASE_VALIDATION_1.0.9.md).
+
+
+## Management Console: управление ботами (1.0.9)
+
+Веб-консоль работает в профиле `console` с HTTPS через production reverse-proxy. После входа перейдите в раздел **Боты**, выберите сообщество, провайдера и режим, введите настоящий bot token. **VK** также требует числовой ID сообщества. API проверяет токен в Telegram/VK/Discord, создаёт **выключенный** аккаунт и сохраняет токен в зашифрованном Secret Store; новый токен никогда не возвращается клиенту. Затем нажмите «Включить» и проверьте состояние Bot Runtime. Переподключение при изменении credentials выполняет работающий reconciler.
+
+Для режима webhook скопируйте URL из карточки бота и выполните необходимые настройки callback/webhook **на стороне провайдера**. На стороне VK должны быть выданы права на Callback API либо Long Poll (в зависимости от режима); Discord Gateway использует `polling`. Только platform admin с `bot_accounts:write` вправе управлять credentials; проверка прав проводится в backend, не в JavaScript. Для отображения heartbeat необходим `bot_runtime:read`.
+
+Ручная проверка в отдельной тестовой инсталляции: `pnpm test:bot-management`, `pnpm test:e2e`, затем добавить бота, включить его, получить живой heartbeat, заменить token и подтвердить переподключение без рестарта остальных ботов. По умолчанию Telegram/VK/Discord настоящие токены в CI не передаются. Детали — [RELEASE_VALIDATION_1.0.9.md](RELEASE_VALIDATION_1.0.9.md).

@@ -1,6 +1,6 @@
 {
   "name": "cajeerbots",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "description": "Русскоязычная TypeScript-first платформа для расширения, автоматизации и управления сообществами через Telegram, VK и Discord.",
   "license": "Apache-2.0",
@@ -65,7 +65,8 @@
     "ga:resume": "node scripts/instance-ops.mjs ga-resume",
     "test:console-core": "node --test apps/console/scripts/console.test.mjs",
     "test:production-ga": "node --test scripts/production-ga.test.mjs",
-    "test:release-automation": "node --test scripts/release-automation.test.mjs"
+    "test:release-automation": "node --test scripts/release-automation.test.mjs",
+    "test:bot-management": "node --experimental-strip-types --test apps/api/src/modules/bot-accounts/provider-identity.test.mjs apps/console/scripts/console.test.mjs"
   },
   "dependencies": {
     "@fastify/helmet": "12.0.1",

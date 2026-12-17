@@ -1,6 +1,6 @@
 # Roadmap CajeerBots до production
 
-Текущая исходная версия: `1.0.7`. Целевой патч: `1.0.8` — Console Core. Веб-панель должна пройти отдельные browser/security и production приёмочные испытания.
+Текущая исходная версия: `1.0.8`. Целевой патч: `1.0.9` — Bot Management. Веб-панель должна пройти отдельные browser/security и production приёмочные испытания.
 
 | Релиз | Работы | Критерий допуска |
 |---|---|---|
@@ -16,7 +16,8 @@
 | 1.0.5 | CI/CD & Release Automation | Signed release publication and exact tested-image promotion |
 | 1.0.6 | Production Operations | Monitoring, verified backup rotation and load acceptance |
 | 1.0.7 | Production GA | Проверяемый релиз, безопасное развёртывание/обновление и обязательные эксплуатационные допуски |
+| 1.0.8 | Console Core | Авторизация, HttpOnly cookie BFF, dashboard, сообщества, сессии, профиль, Docker и CSRF. |
+| **1.0.9** | **Bot Management** | **Подключение с проверкой токена, безопасная ротация credentials, включение/отключение ботов, runtime heartbeat и webhook URL.** |
 
-Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.7.md](RELEASE_VALIDATION_1.0.7.md). Не публиковать публичный GA без реальных эксплуатационных доказательств, нагрузочной приёмки и подтверждения восстановления.
+Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.9.md](RELEASE_VALIDATION_1.0.9.md). Не публиковать публичный GA без реальных эксплуатационных доказательств, нагрузочной приёмки и подтверждения восстановления.
 
-| 1.0.8 | Console Core | Рабочая веб-панель: авторизация, HttpOnly cookie BFF, dashboard, сообщества, сессии, профиль, Docker и CSRF. |
