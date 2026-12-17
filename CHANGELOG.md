@@ -1,3 +1,10 @@
+## [1.0.10] — Community Management (2026-12-18)
+
+- Management Console: создание и изменение сообществ через существующий RBAC-защищённый API; ввод проверяется до отправки, ошибки сервера выводятся без скрытого успеха.
+- Детали сообществ, выбор tenant, связанные боты и участники, наличие настроек (без отображения их значений); ограниченный CSRF-защищённый BFF route table.
+- Транзакционное сохранение и audit log в API, проверки отказа в доступе, конфликтов slug и отрицательных сценариев через HTTP и PostgreSQL E2E.
+- Прямой upgrade rehearsal 1.0.9 → 1.0.10, version sync и миграция штатных maintenance-заданий без изменения пользовательских payload.
+
 ## [1.0.9] — Bot Management (2026-12-18)
 
 - Working Management Console bot management: provider-verified connection, enable/disable, update mode/name, credential rotation and runtime heartbeat/webhook diagnostics.

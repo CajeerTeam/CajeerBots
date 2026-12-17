@@ -114,6 +114,10 @@ async function authenticated(config, response, jar, path) {
 }
 function permittedDataRoute(path) {
   if (path === '/communities') return '/api/communities';
+  const community = /^\/communities\/([A-Za-z0-9_-]{1,80})$/.exec(path);
+  if (community) return `/api/communities/${community[1]}`;
+  const members = /^\/communities\/([A-Za-z0-9_-]{1,80})\/(users|settings)$/.exec(path);
+  if (members) return `/api/communities/${members[1]}/${members[2]}`;
   if (path === '/health') return '/api/health';
   if (path === '/sessions') return '/api/auth/sessions';
   if (path === '/system') return '/api/system/report';
@@ -148,6 +152,22 @@ function permittedBotMutation(path, method, body) {
     return { route: `${route}/${operation}`, method: 'POST' };
   }
   return null;
+}
+// The console is not a generic API proxy. Only the existing Community CRUD
+// operations are reachable; backend ScopedAuthGuard remains authoritative.
+function permittedCommunityMutation(path, method, body) {
+  const create = path === '/' && method === 'POST';
+  const update = /^\/([A-Za-z0-9_-]{1,80})$/.exec(path);
+  if (!create && !(update && method === 'PATCH')) return null;
+  if (!exactFields(body, ['slug', 'title', 'language'], create ? ['slug', 'title'] : [])) return null;
+  if (!create && Object.keys(body).length === 0) return null;
+  const validSlug = value => typeof value === 'string' && value.length >= 2 && value.length <= 64 && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(value);
+  const validTitle = value => typeof value === 'string' && value.length >= 2 && value.length <= 120 && value.trim().length >= 2;
+  const validLanguage = value => typeof value === 'string' && value.length >= 2 && value.length <= 12 && /^[a-zA-Z]{2}(?:-[a-zA-Z0-9]{2,8})?$/.test(value);
+  if ((body.slug !== undefined && !validSlug(body.slug)) ||
+      (body.title !== undefined && !validTitle(body.title)) ||
+      (body.language !== undefined && !validLanguage(body.language))) return null;
+  return { route: create ? '/api/communities' : `/api/communities/${update[1]}`, method, body };
 }
 function validToken(value) { return typeof value === 'string' && value.length >= 8 && value.length <= 2048 && !/[\s\x00-\x1f\x7f]/.test(value); }
 function exactFields(body, fields, required) {
@@ -220,6 +240,18 @@ export function createConsoleHandler(env = process.env) {
         if (result.status !== 200) return fail(response, result.status === 403 ? 403 : 401, 'Authentication failed');
         return send(response, 200, { ...result.data, csrfToken: result.csrfToken });
       }
+      if (pathname.startsWith('/console/api/communities/') && ['POST', 'PATCH'].includes(request.method)) {
+        if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
+        if (url.search) return fail(response, 404, 'Not found');
+        const body = await readJson(request);
+        const mutation = permittedCommunityMutation(pathname.slice('/console/api/communities'.length), request.method, body);
+        if (!mutation) return fail(response, 400, 'Invalid community operation');
+        const auth = await authenticated(config, response, jar, '/api/auth/me');
+        if (!auth) return fail(response, 401, 'Not authenticated');
+        if (auth.status !== 200) return fail(response, auth.status === 403 ? 403 : 401, 'Authentication failed');
+        const result = await requestApi(config.api, mutation.route, mutation.method, mutation.body, auth.accessToken);
+        return send(response, result.status, result.data);
+      }
       if (pathname.startsWith('/console/api/bots/') && ['POST', 'PATCH'].includes(request.method)) {
         if (!csrfOk(request, jar)) return fail(response, 403, 'CSRF denied');
         if (url.search) return fail(response, 404, 'Not found');
@@ -238,6 +270,11 @@ export function createConsoleHandler(env = process.env) {
         const result = await authenticated(config, response, jar, route);
         if (!result) return fail(response, 401, 'Not authenticated');
         if (result.status >= 400) return send(response, result.status, result.data);
+        // Community overview needs setting names, never serialized setting values.
+        if (/^\/console\/api\/data\/communities\/[A-Za-z0-9_-]{1,80}\/settings$/.test(pathname)) {
+          if (!Array.isArray(result.data)) throw new Error('Invalid settings response');
+          return send(response, result.status, result.data.map(item => ({ key: item.key })));
+        }
         return send(response, result.status, result.data);
       }
       return fail(response, 404, 'Not found');

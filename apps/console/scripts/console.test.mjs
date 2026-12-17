@@ -39,7 +39,7 @@ test('Console Core: login, refresh rotation, RBAC proxy, sessions, CSRF, logout 
     if (req.url==='/api/communities/com-1/bot-accounts') return send(200,[{id:'bot-1',provider:'telegram',isActive:true}]);
     if (req.url==='/api/auth/sessions') return send(200,[{id:'ses-1',accountId:'admin-1',expiresAt:new Date(Date.now()+86400e3).toISOString()}]);
     if (req.url==='/api/health') return send(200,{status:'ok',checks:{database:{status:'ok'}}});
-    if (req.url==='/api/system/report') return send(200,{version:'1.0.9'});
+    if (req.url==='/api/system/report') return send(200,{version:'1.0.10'});
     return send(404,{message:'not found'});
   });
   const apiUrl=await listen(upstream); t.after(()=>close(upstream));

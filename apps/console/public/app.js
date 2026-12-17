@@ -100,7 +100,7 @@ function renderShell(route) {
     link.addEventListener('click', (event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(key); } });
     nav.append(link);
   }
-  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.9'));
+  aside.append(nav, node('div', 'sidebar-foot', 'Версия 1.0.10'));
   const main = node('main', 'main');
   const top = node('header', 'topbar'); top.append(node('span', 'breadcrumb', `Консоль / ${routes[route]}`));
   top.append(node('span', 'identity', whenEmpty(session.account?.displayName, session.account?.email ?? 'Администратор')), button('Выйти', logout, 'btn outline compact'));
@@ -145,34 +145,156 @@ async function renderOverview(target, alive) {
     body.append(checks);
   }
 }
+async function mutateCommunity(path, method, payload) {
+  // The token is bound to the current refresh session and can rotate between actions.
+  const current = await api('session');
+  return api(`communities/${path}`, { method, csrf: current.csrfToken, body: JSON.stringify(payload) });
+}
+function communityInput(name, value, maxLength, required = true) {
+  const input = node('input'); input.name = name; input.value = value ?? '';
+  input.maxLength = maxLength; input.required = required;
+  input.autocomplete = 'off'; return input;
+}
+function communityLanguage(value) {
+  const input = communityInput('language', value ?? 'ru', 12);
+  input.pattern = '[A-Za-z]{2}(-[A-Za-z0-9]{2,8})?';
+  return input;
+}
+function readableCommunityUser(item) {
+  return whenEmpty(item.displayName, item.username ?? item.externalId ?? item.id);
+}
 async function renderCommunities(target, alive) {
-  target.append(heading('Сообщества', 'Просмотр сообществ и подключённых ботов в рамках ваших прав.'));
-  const body = node('div', 'stack'); target.append(body); loading(body);
+  target.replaceChildren();
+  target.append(heading('Управление сообществами', 'Создание, изменение и просмотр ресурсов в пределах предоставленных полномочий.'));
+  const root = node('div', 'stack'); target.append(root); loading(root);
   let communities;
-  try { communities = await api('data/communities'); } catch (reason) { if (alive()) { body.replaceChildren(); showError(body, reason.message); } return; }
+  try { communities = await api('data/communities'); }
+  catch (reason) { if (alive()) { root.replaceChildren(); showError(root, reason.message); } return; }
   if (!alive()) return;
-  if (!Array.isArray(communities)) { body.replaceChildren(); showError(body, 'Некорректный ответ API.'); return; }
-  body.replaceChildren();
-  if (!communities.length) return body.append(node('p', 'notice', 'У вас нет доступных сообществ.'));
-  if (!communities.some(item => item.id === communityId)) communityId = communities[0].id;
-  const controls = card('Выберите сообщество');
-  const select = node('select', 'select'); select.setAttribute('aria-label', 'Сообщество');
-  for (const item of communities) { const option = node('option', '', whenEmpty(item.title, item.slug)); option.value = item.id; select.append(option); }
-  select.value = communityId;
-  controls.append(select); body.append(controls);
-  const details = card('Подключённые боты'); body.append(details);
-  async function loadBots() {
-    communityId = select.value; details.replaceChildren(node('h2', '', 'Подключённые боты'), node('p', 'muted', 'Загрузка…'));
-    try {
-      const accounts = await api(`data/communities/${encodeURIComponent(communityId)}/bot-accounts`);
-      if (!alive() || select.value !== communityId) return;
-      details.replaceChildren(node('h2', '', 'Подключённые боты'));
-      if (!Array.isArray(accounts)) return showError(details, 'Некорректный ответ API.');
-      if (!accounts.length) return details.append(node('p', 'muted', 'В этом сообществе нет подключённых ботов.'));
-      for (const bot of accounts) { const line = node('div', 'list-row'); const label = node('div', 'row-text'); label.append(node('strong', '', whenEmpty(bot.username, bot.externalId ?? bot.provider)), node('span', 'muted', whenEmpty(bot.provider))); line.append(label, chip(bot.isActive ? 'Включён' : 'Выключен', !!bot.isActive)); details.append(line); }
-    } catch (reason) { if (alive()) { details.replaceChildren(node('h2', '', 'Подключённые боты')); showError(details, reason.message); } }
+  if (!Array.isArray(communities)) { root.replaceChildren(); showError(root, 'Некорректный ответ API.'); return; }
+  root.replaceChildren();
+  const scopes = session.principal?.scopes ?? session.account?.scopes ?? [];
+  const mayWrite = scopes.includes('*') || scopes.includes('communities:write');
+  const mayCreate = mayWrite && (scopes.includes('*') || scopes.includes('platform:global')) && !scopes.some(scope => scope.startsWith('community:'));
+
+  if (mayCreate) {
+    const add = card('Создать сообщество');
+    const form = node('form', 'community-form');
+    const title = communityInput('title', '', 120); title.minLength = 2;
+    const slug = communityInput('slug', '', 64); slug.minLength = 2; slug.pattern = '[a-z0-9][a-z0-9-]*[a-z0-9]';
+    const language = communityLanguage('ru');
+    const status = node('p', 'form-error'); status.setAttribute('role','status');
+    const submit = node('button', 'btn primary', 'Создать'); submit.type = 'submit';
+    form.append(formRow('Название', title), formRow('Slug (латиница, цифры и дефисы)', slug), formRow('Язык', language), status, submit);
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); status.textContent = ''; submit.disabled = true;
+      try {
+        const created = await mutateCommunity('', 'POST', {slug: slug.value.trim(), title: title.value.trim(), language: language.value.trim()});
+        if (!created?.id) throw new Error('API не вернул идентификатор сообщества');
+        communityId = created.id;
+        if (alive()) await renderCommunities(target, alive);
+      } catch (reason) { if (alive()) status.textContent = reason.message; }
+      finally { submit.disabled = false; }
+    });
+    add.append(form); root.append(add);
   }
-  select.addEventListener('change', loadBots); await loadBots();
+  if (!communities.length) { root.append(node('p', 'notice', 'У вас пока нет доступных сообществ.')); return; }
+  if (!communities.some(item => item.id === communityId)) communityId = communities[0].id;
+  const choose = card('Выберите сообщество');
+  const controls = node('div', 'community-actions');
+  const select = formSelect(communities.map(item => [item.id, `${whenEmpty(item.title, item.slug)} · ${item.slug}`]));
+  select.setAttribute('aria-label', 'Сообщество'); select.value = communityId;
+  controls.append(select, button('Обновить', () => renderCommunities(target, alive), 'btn outline compact'));
+  choose.append(controls); root.append(choose);
+
+  const edit = card('Редактировать сообщество');
+  const form = node('form', 'community-form');
+  const title = communityInput('title', '', 120); title.minLength = 2;
+  const slug = communityInput('slug', '', 64); slug.minLength = 2; slug.pattern = '[a-z0-9][a-z0-9-]*[a-z0-9]';
+  const language = communityLanguage('ru');
+  const status = node('p', 'form-error'); status.setAttribute('role', 'status');
+  const submit = node('button', 'btn primary', 'Сохранить изменения'); submit.type = 'submit';
+  form.append(formRow('Название', title), formRow('Slug', slug), formRow('Язык', language), status, submit);
+  if (!mayWrite) { for (const field of [title, slug, language]) field.disabled = true; submit.hidden = true; }
+  edit.append(form); root.append(edit);
+
+  const summary = card('Ресурсы сообщества'); root.append(summary);
+  const linkedBots = card('Подключённые боты'); root.append(linkedBots);
+  const members = card('Участники сообщества'); root.append(members);
+  const settings = card('Настройки сообщества'); root.append(settings);
+  let loadId = 0;
+  async function loadSelected() {
+    const id = select.value; communityId = id;
+    for (const field of [title, slug, language]) field.disabled = true;
+    submit.disabled = true;
+    const serial = ++loadId;
+    for (const panel of [summary, linkedBots, members, settings]) loading(panel);
+    const paths = [
+      `data/communities/${encodeURIComponent(id)}`,
+      `data/communities/${encodeURIComponent(id)}/bot-accounts`,
+      `data/communities/${encodeURIComponent(id)}/users`,
+      `data/communities/${encodeURIComponent(id)}/settings`,
+    ];
+    const results = await Promise.allSettled(paths.map(path => api(path)));
+    if (!alive() || serial !== loadId || select.value !== id) return;
+    const [info, bots, people, prefs] = results.map(result => result.status === 'fulfilled' ? result.value : null);
+    for (const panel of [summary, linkedBots, members, settings]) panel.replaceChildren();
+    if (!info || info.id !== id) {
+      for (const field of [title, slug, language]) field.disabled = true;
+      submit.disabled = true;
+      showError(summary, 'Доступ к сообществу отсутствует или данные не найдены.');
+      return;
+    }
+    for (const field of [title, slug, language]) field.disabled = !mayWrite;
+    submit.disabled = !mayWrite;
+    title.value = info.title ?? ''; slug.value = info.slug ?? ''; language.value = info.language ?? 'ru';
+    status.textContent = '';
+    summary.append(node('h2', '', 'Информация'));
+    const details = node('dl', 'details');
+    for (const [label, value] of [['Название', info.title], ['Slug', info.slug], ['Язык', info.language], ['Создано', formatDate(info.createdAt)], ['Обновлено', formatDate(info.updatedAt)], ['ID', info.id]]) details.append(detail(label, value));
+    summary.append(details);
+    linkedBots.append(node('h2', '', 'Подключённые боты'));
+    if (!Array.isArray(bots)) showError(linkedBots, 'Боты недоступны для просмотра (права или соединение).');
+    else if (!bots.length) linkedBots.append(node('p', 'muted', 'Ботов пока нет.'));
+    else for (const bot of bots) {
+      const line = node('div', 'list-row');
+      line.append(node('span', '', `${whenEmpty(bot.username, bot.externalId)} · ${bot.provider}`), chip(bot.isActive ? 'Включён' : 'Выключен', !!bot.isActive));
+      linkedBots.append(line);
+    }
+    linkedBots.append(button('Управлять ботами', () => { communityId = id; navigate('bots'); }, 'btn outline compact'));
+    members.append(node('h2', '', 'Участники'));
+    if (!Array.isArray(people)) showError(members, 'Нет прав на просмотр участников или API недоступен.');
+    else if (!people.length) members.append(node('p', 'muted', 'Участников нет.'));
+    else {
+      members.append(node('p', 'muted small-text', `Всего участников: ${people.length}`));
+      for (const person of people.slice(0, 25)) {
+        const line = node('div', 'list-row');
+        line.append(node('span', '', readableCommunityUser(person)), node('span', 'muted', whenEmpty(person.provider, '—')));
+        members.append(line);
+      }
+      if (people.length > 25) members.append(node('p', 'muted', 'Показаны первые 25 участников.'));
+    }
+    settings.append(node('h2', '', 'Настройки'));
+    if (!Array.isArray(prefs)) showError(settings, 'Нет прав на просмотр настроек или API недоступен.');
+    else if (!prefs.length) settings.append(node('p', 'muted', 'Настройки отсутствуют.'));
+    else {
+      settings.append(node('p', 'muted small-text', `Всего параметров: ${prefs.length}. Значения не показываются в общем обзоре.`));
+      for (const pref of prefs.slice(0, 50)) settings.append(node('div', 'list-row', whenEmpty(pref.key)));
+    }
+  }
+  select.addEventListener('change', loadSelected);
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); status.textContent = ''; submit.disabled = true;
+    const id = select.value;
+    const data = {slug: slug.value.trim(), title: title.value.trim(), language: language.value.trim()};
+    try {
+      const updated = await mutateCommunity(encodeURIComponent(id), 'PATCH', data);
+      if (!updated || updated.id !== id) throw new Error('API вернул несоответствующее сообщество');
+      if (alive() && select.value === id) await renderCommunities(target, alive);
+    } catch (reason) { if (alive() && select.value === id) status.textContent = reason.message; }
+    finally { submit.disabled = false; }
+  });
+  await loadSelected();
 }
 async function mutateBot(path, method, payload) {
   // Refresh-bound CSRF may rotate during this call; never cache the token.

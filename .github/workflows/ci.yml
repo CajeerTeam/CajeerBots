@@ -74,6 +74,7 @@ jobs:
       - run: pnpm test:production-operations
       - run: pnpm test:console-core
       - run: pnpm test:bot-management
+      - run: pnpm test:community-management
       - run: pnpm test:production-ga
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
