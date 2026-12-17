@@ -1,3 +1,13 @@
+## 1.0.4 — Runtime Reliability
+
+- Bot Runtime reconciles enabled accounts and credential rotations without restarting unrelated adapters; failed polling clients reconnect with bounded exponential delay, and webhook routes use the live account set.
+- Telegram middleware exceptions no longer tear down polling; VK health reports actual transport state and malformed callback payloads are contained.
+- Bot outbound worker and runtime share a real provider sender, with persisted idempotency keys for VK, explicit handling for Telegram/Discord unknown outcomes, bounded retries and respect for provider Retry-After.
+- Recover expired sending leases: VK replays use their original random_id; Telegram/Discord and workspace unknown outcomes are dead-lettered for operator reconciliation, not blindly duplicated.
+- Webhook outbox and Event API deliveries distinguish permanent 4xx rejections from transient 429/5xx/network errors; retries back off and honor Retry-After.
+- Add transport and retry regression coverage; upgrade exact 1.0.3 baseline to 1.0.4 with backup/restore and post-upgrade writes in signed release rehearsal.
+- Preserve Limited Production quotas and prior release gates; full CI, provider E2E and Docker rehearsal are required before promotion.
+
 ## 1.0.3 — Security Hardening
 
 - Enforce tenant-limited community listing and prohibit platform/tenant privilege injection into community roles, including seed, backup/import and migration of legacy role grants.

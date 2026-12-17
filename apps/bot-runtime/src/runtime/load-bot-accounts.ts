@@ -16,13 +16,18 @@ export async function loadRuntimeBotAccounts(prisma: PrismaService, fallbackMode
   const loaded: RuntimeBotAccount[] = [];
   const identities = new Set<string>();
   for (const account of accounts) {
-    const token = await resolveTokenRef(prisma, account.tokenRef, account.provider, account.communityId);
+    let token: string | undefined;
+    try { token = await resolveTokenRef(prisma, account.tokenRef, account.provider, account.communityId); }
+    catch { console.warn(`[bot-runtime] account=${account.id} provider=${account.provider} skipped: token unavailable`); continue; }
     if (!token) {
       console.warn(`[bot-runtime] account=${account.id} provider=${account.provider} пропущен: tokenRef пустой или не резолвится`);
       continue;
     }
     const identity = `${account.provider}:${token}`;
-    if (identities.has(identity)) throw new Error('Duplicate bot credentials across accounts');
+    if (identities.has(identity)) {
+      console.warn(`[bot-runtime] account=${account.id} provider=${account.provider} skipped: duplicate provider credentials`);
+      continue;
+    }
     identities.add(identity);
     loaded.push({ tokenRef: account.tokenRef, id: account.id, communityId: account.communityId, provider: account.provider, mode: account.mode, username: account.username, token });
   }
@@ -38,7 +43,10 @@ export async function loadRuntimeBotAccounts(prisma: PrismaService, fallbackMode
   ];
   for (const fallback of envFallbacks) {
     if (!fallback.token) continue;
-    loaded.push({ id: `env:${fallback.provider}`, communityId: fallbackCommunityId, provider: fallback.provider, mode: fallbackMode, token: fallback.token });
+    const identity = `${fallback.provider}:${fallback.token}`;
+    if (identities.has(identity)) continue;
+    identities.add(identity);
+    loaded.push({ id: `env:${fallback.provider}`,  communityId: fallbackCommunityId, provider: fallback.provider, mode: fallbackMode, token: fallback.token });
   }
   return loaded;
 }

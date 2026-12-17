@@ -7,27 +7,41 @@ import { dispatchProviderWebhook } from './webhook-dispatcher.js';
 
 export class BotWebhookServer {
   private server?: FastifyInstance;
+  private readonly accountsById = new Map<string, RuntimeBotAccount>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly router: InteractionRouter,
-    private readonly accounts: RuntimeBotAccount[],
+    private accounts: RuntimeBotAccount[],
     private readonly isReady: () => boolean = () => true,
     private readonly mode: string = "webhook",
   ) {}
 
+  /** Atomically replace webhook credentials/routes after validating the new account set. */
+  setAccounts(accounts: RuntimeBotAccount[]): void {
+    const next = new Map<string, RuntimeBotAccount>();
+    const credentials = new Set<string>();
+    for (const account of accounts) {
+      const config = webhookConfig(account);
+      if (account.provider === 'discord'
+        ? !config.publicKey || !/^[a-f0-9]{64}$/i.test(config.publicKey)
+        : typeof config.secret !== 'string' || config.secret.length < 16 || (account.provider === 'vk' && (!config.groupId || !config.confirmation))) {
+        throw new Error(`Missing webhook credentials for account=${account.id}`);
+      }
+      const key = `${account.provider}:${config.publicKey ?? config.secret}`;
+      if (credentials.has(key) || next.has(account.id)) throw new Error('Duplicate webhook credentials or bot account ID');
+      credentials.add(key);
+      next.set(account.id, account);
+    }
+    this.accounts = accounts;
+    this.accountsById.clear();
+    for (const [id, account] of next) this.accountsById.set(id, account);
+  }
+
   async start(): Promise<void> {
     const port = Number(process.env.BOT_WEBHOOK_PORT ?? 3101);
     const host = process.env.BOT_WEBHOOK_HOST ?? '0.0.0.0';
-    const accountMap = new Map(this.accounts.map((account) => [account.id, account]));
-    const credentials = new Set<string>();
-    for (const account of this.accounts) {
-      const config = webhookConfig(account);
-      if (account.provider === 'discord' ? !config.publicKey || !/^[a-f0-9]{64}$/i.test(config.publicKey) : typeof config.secret !== 'string' || config.secret.length < 16 || (account.provider === 'vk' && (!config.groupId || !config.confirmation))) throw new Error(`Missing webhook credentials for ${account.id}`);
-      const key = `${account.provider}:${config.publicKey ?? config.secret}`;
-      if (credentials.has(key)) throw new Error('Webhook credentials must be unique per account');
-      credentials.add(key);
-    }
+    this.setAccounts(this.accounts);
     this.server = Fastify({ logger: { redact: ['req.headers', 'req.body'] }, bodyLimit: 1024 * 1024 });
     this.server.removeContentTypeParser('application/json');
     this.server.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
@@ -37,10 +51,10 @@ export class BotWebhookServer {
       if (ok) { try { await this.prisma.health(); } catch { ok = false; } }
       return reply.status(ok ? 200 : 503).send({ ok, mode: this.mode });
     });
-    if (this.accounts.length > 0) {
     this.server.post('/runtime/webhooks/:accountId', async (request, reply) => {
+      if (!this.isReady()) return reply.status(503).send({ ok: false });
       const { accountId } = request.params as { accountId: string };
-      const account = accountMap.get(accountId);
+      const account = this.accountsById.get(accountId);
       if (!account) return reply.status(404).send({ ok: false, error: 'BOT_ACCOUNT_NOT_FOUND' });
       if (!Buffer.isBuffer(request.body)) return reply.status(415).send({ ok: false });
       let payload: Record<string, unknown>;
@@ -58,8 +72,9 @@ export class BotWebhookServer {
     });
 
     this.server.post('/runtime/webhooks/:provider/:accountId', async (request, reply) => {
+      if (!this.isReady()) return reply.status(503).send({ ok: false });
       const { provider, accountId } = request.params as { provider: string; accountId: string };
-      const account = accountMap.get(accountId);
+      const account = this.accountsById.get(accountId);
       if (!account || account.provider !== provider) return reply.status(404).send({ ok: false, error: 'BOT_ACCOUNT_NOT_FOUND' });
       if (!Buffer.isBuffer(request.body)) return reply.status(415).send({ ok: false });
       let payload: Record<string, unknown>;
@@ -76,7 +91,6 @@ export class BotWebhookServer {
       return reply.status(result.statusCode).send(result.body);
     });
 
-    }
     await this.server.listen({ port, host });
   }
 

@@ -1,6 +1,7 @@
-import { SerialPoller } from '@cajeerbots/core';
+import { SerialPoller, WebhookHttpError, webhookRetryPlan } from '@cajeerbots/core';
+import { retryAfterMilliseconds } from '@cajeerbots/message-core';
 import { PrismaService, type Prisma } from '@cajeerbots/db';
-import { nextBackoffDate, subscriptionAllowsEvent } from '@cajeerbots/event-bus';
+import { subscriptionAllowsEvent } from '@cajeerbots/event-bus';
 import { DbExtensionRuntime } from '@cajeerbots/extension-runtime';
 import { signPayload, safeHttpRequest } from '@cajeerbots/security';
 
@@ -25,7 +26,7 @@ export class EventApiDeliveryWorker {
     await this.prisma.connect();
     this.poller = new SerialPoller(this.options.pollIntervalMs ?? Number(process.env.EVENT_API_WORKER_INTERVAL_MS ?? 5000), () => this.tick(), (error) => console.error('[worker] event-api.worker tick failed:', error instanceof Error ? error.name : 'unknown'));
     await this.poller.start();
-    console.log('[worker] event-api delivery worker 1.0.3 started');
+    console.log('[worker] event-api delivery worker 1.0.4 started');
   }
 
   async stop(): Promise<void> {
@@ -76,14 +77,15 @@ export class EventApiDeliveryWorker {
     } catch (error) {
       const attempts = delivery.attempts;
       const maxAttempts = delivery.subscription.maxAttempts || 8;
-      const dead = attempts >= maxAttempts;
-      const reason = error instanceof Error ? error.message : String(error);
+      const plan = webhookRetryPlan(error, attempts, maxAttempts);
+      const dead = plan.dead;
+      const reason = plan.reason;
       await this.prisma.$transaction(async (tx) => {
       const updated = await tx.eventSubscriptionDelivery.updateMany({
         where: { id, status: 'processing', lockedAt },
         data: {
           status: dead ? 'dead' : 'failed',
-          availableAt: dead ? new Date() : nextBackoffDate(attempts),
+          availableAt: plan.availableAt,
           lockedAt: null,
           lastError: reason,
         },
@@ -150,7 +152,7 @@ export class EventApiDeliveryWorker {
       if (endpoint.secretRef) headers['x-cajeer-signature'] = signPayload(body, endpoint.secretRef);
       const response = await safeHttpRequest(endpoint.url, { method: 'POST', headers, body });
       const responseBody = (await response.text()).slice(0, 4000);
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${responseBody}`);
+      if (!response.ok) throw new WebhookHttpError(response.status, retryAfterMilliseconds(response.retryAfter));
       return { responseStatus: response.status, responseBody, result: { target: 'webhook_endpoint', endpointId: endpoint.id } };
     }
 

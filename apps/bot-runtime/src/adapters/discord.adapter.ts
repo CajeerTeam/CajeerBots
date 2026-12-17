@@ -29,6 +29,7 @@ export class DiscordAdapter implements BotAdapter {
     // Avoid an unhandled EventEmitter error crashing all accounts. Gateway readiness
     // is reported independently by the runtime heartbeat.
     this.client.on('error', (error) => console.error('[discord] client error', error.name));
+    this.client.on('shardError', (error) => console.error('[discord] shard error', error.name));
     this.client.on('interactionCreate', async (interaction) => {
       try {
       if (interaction.isChatInputCommand()) {

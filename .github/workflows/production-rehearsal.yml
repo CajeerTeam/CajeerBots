@@ -5,6 +5,9 @@ on:
       baseline_ref:
         description: 'Exact RC6 commit or tag (not a moving branch)'
         required: true
+      previous_103_sha:
+        description: 'Exact immutable 1.0.3 source commit (40 hex chars)'
+        required: true
       events:
         description: 'Events per load phase (1–10000)'
         required: true
@@ -35,7 +38,7 @@ jobs:
         run: |
           set -eu
           test "$(cat .tmp/rc6/VERSION)" = 1.0.0-rc.6
-          test "$(cat VERSION)" = 1.0.3
+          test "$(cat VERSION)" = 1.0.4
           # Never change the target dependency set in a release rehearsal.
           git ls-files --error-unmatch pnpm-lock.yaml >/dev/null
           test -s pnpm-lock.yaml
@@ -65,26 +68,30 @@ jobs:
           jq -e '.commit == "40550b595866099d4390a26a00b5d60650da439f"' "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.manifest.json"
           docker load --input "$RUNNER_TEMP/previous-stable/cajeerbots-1.0.0.image.tar.gz"
           test "$(docker image inspect --format '{{.Id}}' cajeerbots:1.0.0)" = sha256:442e91aa9fe026983fce4e024f0152300c828bc0e22cfbf30599efe0dcd91618
-      - name: Check out exact 1.0.2 source baseline
+      - name: Check out exact 1.0.3 source baseline
         uses: actions/checkout@v4
         with:
-          ref: e2cc8d9ed9cb0b75cb1de181aff06b5797c88f46
-          path: .tmp/stable-102
+          ref: ${{ inputs.previous_103_sha }}
+          path: .tmp/stable-103
           persist-credentials: false
-      - name: Build 1.0.2 acceptance baseline
+      - name: Build 1.0.3 acceptance baseline
+        env:
+          PREVIOUS_SHA: ${{ inputs.previous_103_sha }}
         run: |
           set -euo pipefail
-          test "$(git -C .tmp/stable-102 rev-parse HEAD)" = e2cc8d9ed9cb0b75cb1de181aff06b5797c88f46
-          test "$(cat .tmp/stable-102/VERSION)" = 1.0.2
-          test -s .tmp/stable-102/pnpm-lock.yaml
-          docker build --label org.opencontainers.image.revision=e2cc8d9ed9cb0b75cb1de181aff06b5797c88f46 -f .tmp/stable-102/docker/api.Dockerfile -t cajeerbots:acceptance-102 .tmp/stable-102
+          [[ "$PREVIOUS_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git -C .tmp/stable-103 rev-parse HEAD)" = "$PREVIOUS_SHA"
+          test "$(cat .tmp/stable-103/VERSION)" = 1.0.3
+          test -s .tmp/stable-103/pnpm-lock.yaml
+          docker build --label org.opencontainers.image.revision="$PREVIOUS_SHA" -f .tmp/stable-103/docker/api.Dockerfile -t cajeerbots:acceptance-103 .tmp/stable-103
       - name: Run full rehearsal
         env:
           CAJEER_REHEARSAL_ISOLATED: '1'
+          CAJEER_PREVIOUS_SOURCE_COMMIT: ${{ inputs.previous_103_sha }}
           REHEARSAL_EVENTS: ${{ inputs.events }}
           REHEARSAL_MIN_RPS: '10'
           REHEARSAL_CONCURRENCY: ${{ inputs.concurrency }}
-        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:rehearsal-stable rehearsal-report.json "$REHEARSAL_EVENTS" "$REHEARSAL_CONCURRENCY" cajeerbots:1.0.0 cajeerbots:acceptance-102
+        run: node scripts/production-rehearsal.mjs cajeerbots:rehearsal-rc6 cajeerbots:rehearsal-stable rehearsal-report.json "$REHEARSAL_EVENTS" "$REHEARSAL_CONCURRENCY" cajeerbots:1.0.0 cajeerbots:acceptance-103
       - name: Upload evidence and resolved lockfiles (no backup secrets)
         if: always()
         uses: actions/upload-artifact@v4

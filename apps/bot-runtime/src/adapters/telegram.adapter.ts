@@ -28,6 +28,9 @@ export class TelegramAdapter implements BotAdapter {
     if (!account.token) return;
 
     this.bot = new Bot(account.token);
+    // grammY's default middleware error handler stops polling on handler errors.
+    // Persisted inbound updates are marked failed; keep polling other updates.
+    this.bot.catch((error) => console.error('[telegram] update handler failed:', error.error instanceof Error ? error.error.name : 'unknown'));
     this.bot.on('callback_query:data', async (ctx) => {
       const inbound = await recordInboundUpdate(prisma, account, {
         providerUpdateId: ctx.update.update_id ? String(ctx.update.update_id) : undefined,
@@ -85,8 +88,7 @@ export class TelegramAdapter implements BotAdapter {
           } else if (!this.stopping) {
             // A normally resolved polling promise is also a failure unless we stopped it.
             console.error('[bot-runtime] Telegram polling stopped unexpectedly');
-            process.exitCode = 1;
-            process.kill(process.pid, 'SIGTERM');
+            // Runtime supervisor observes isHealthy()=false and restarts only this bot.
           }
         };
         this.polling = bot.start({ onStart: () => { started = true; resolve(); } });

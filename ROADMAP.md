@@ -1,6 +1,6 @@
 # Roadmap CajeerBots до production
 
-Текущая ветка: `1.0.3` — Security Hardening / Limited Production (реализация; допуск после CI, полного rehearsal и проверки подписанного пакета).
+Текущая ветка: `1.0.4` — Runtime Reliability / Limited Production (реализация; допуск после CI, полного rehearsal и проверки подписанного пакета).
 
 | Релиз | Работы | Критерий допуска |
 |---|---|---|
@@ -12,6 +12,8 @@
 | 1.0.1 | Stable / limited production | Ограниченный pilot, мониторинг и rollback |
 | 1.0.2 | Stable Core Acceptance | Clean install, upgrade 1.0.1, восстановление, регрессии ядра и подписанный release gate |
 | 1.0.3 | Security Hardening | RBAC без эскалации, scoped-tenant isolation, атомарность аудита и секретов, тесты безопасности |
+| 1.0.4 | Runtime Reliability | Provider reconnect, durably fenced outbound delivery, bounded retry/dead-letter and rate-limit handling |
+| 1.0.5 | CI/CD & Release Automation | Fully automated signed release and rollback gates |
 | 1.0.x | Production stabilization / GA | Исправления пилота, SLO, проверка восстановления, эксплуатационный допуск |
 
-Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.3.md](RELEASE_VALIDATION_1.0.3.md). Не допускать production pilot до прохождения release gates; GA — после завершения пилота.
+Проверки и оставшиеся блокеры: [RELEASE_VALIDATION_1.0.4.md](RELEASE_VALIDATION_1.0.4.md). Не допускать production pilot до прохождения release gates; GA — после завершения пилота.

@@ -69,6 +69,7 @@ jobs:
       - run: pnpm test:stable
       - run: pnpm test:core-acceptance
       - run: pnpm test:security-hardening
+      - run: pnpm test:runtime-reliability
       - run: node --test scripts/rc3-security.test.mjs
       - run: pnpm test:e2e
       - run: pnpm smoke:runtime

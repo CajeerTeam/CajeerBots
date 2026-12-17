@@ -9,6 +9,7 @@ import { sendProviderText } from '../runtime/provider-sender.js';
 
 export class VkAdapter implements BotAdapter {
   private vk?: VK;
+  private stopping = false;
 
   constructor(
     private readonly router: InteractionRouter,
@@ -19,7 +20,10 @@ export class VkAdapter implements BotAdapter {
     return Boolean(this.options.account.token);
   }
 
+  isHealthy(): boolean { return !this.stopping && this.vk?.updates.isStarted === true; }
+
   async start(): Promise<void> {
+    this.stopping = false;
     const { account, prisma } = this.options;
     if (!account.token) return;
 
@@ -28,7 +32,7 @@ export class VkAdapter implements BotAdapter {
       const text = String(context.text ?? '').trim();
       const parsed = parseCommandFromText(text.startsWith('/') ? text : ['статус', 'помощь', 'настройки'].includes(text.toLowerCase()) ? `/${normalizeVkTextCommand(text)}` : text);
       const inbound = await recordInboundUpdate(prisma, account, {
-        providerUpdateId: context.id ? String(context.id) : `${context.peerId}:${context.createdAt ?? Date.now()}`,
+        providerUpdateId: context.id ? String(context.id) : context.createdAt ? `${context.peerId}:${context.senderId}:${context.createdAt}` : undefined,
         type: parsed ? 'command' : 'message',
         userExternalId: String(context.senderId),
         chatExternalId: String(context.peerId),
@@ -48,7 +52,8 @@ export class VkAdapter implements BotAdapter {
 
     this.vk.updates.on('message_event', async (context) => {
       const event = context as unknown as { eventId: string; userId: number; peerId: number; eventPayload: unknown; answer?: (data: unknown) => Promise<unknown> };
-      const payload = typeof event.eventPayload === 'string' ? JSON.parse(event.eventPayload) : event.eventPayload;
+      let payload: unknown;
+      try { payload = typeof event.eventPayload === 'string' ? JSON.parse(event.eventPayload) : event.eventPayload; } catch { return; }
       const action = payload && typeof payload === 'object' && 'action' in payload ? String(payload.action) : '';
       if (!action || !event.eventId || !event.userId || !event.peerId) return;
       const inbound = await recordInboundUpdate(prisma, account, { providerUpdateId: String(event.eventId), type: 'callback', userExternalId: String(event.userId), chatExternalId: String(event.peerId), payload: { action, eventId: event.eventId } });
@@ -62,6 +67,7 @@ export class VkAdapter implements BotAdapter {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.vk) await this.vk.updates.stop();
   }
 }

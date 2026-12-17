@@ -1,4 +1,5 @@
-import { SerialPoller } from '@cajeerbots/core';
+import { SerialPoller, WebhookHttpError, webhookRetryPlan } from '@cajeerbots/core';
+import { retryAfterMilliseconds } from '@cajeerbots/message-core';
 import { PrismaService } from '@cajeerbots/db';
 import { signPayload, safeHttpRequest } from '@cajeerbots/security';
 
@@ -21,7 +22,7 @@ export class OutboxWorker {
     await this.prisma.connect();
     this.poller = new SerialPoller(this.options.pollIntervalMs ?? 5000, () => this.tick(), (error) => console.error('[worker] outbox.worker tick failed:', error instanceof Error ? error.name : 'unknown'));
     await this.poller.start();
-    console.log('[worker] outbox worker 1.0.3 started');
+    console.log('[worker] outbox worker 1.0.4 started');
   }
 
   async stop(): Promise<void> {
@@ -70,10 +71,11 @@ export class OutboxWorker {
         const headers: Record<string, string> = { 'content-type': 'application/json', 'x-cajeer-event': message.topic, 'x-cajeer-outbox-id': id, 'x-cajeer-delivery-id': delivery.id };
         if (delivery.endpoint.secretRef) headers['x-cajeer-signature'] = signPayload(body, delivery.endpoint.secretRef);
         const response = await safeHttpRequest(delivery.endpoint.url, { method: 'POST', headers, body });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) throw new WebhookHttpError(response.status, retryAfterMilliseconds(response.retryAfter));
         await this.prisma.webhookDelivery.updateMany({ where, data: { status: 'delivered', responseStatus: response.status, responseBody: await response.text(), deliveredAt: new Date(), lastError: null } });
       } catch (error) {
-        await this.prisma.webhookDelivery.updateMany({ where, data: { status: attempts >= maxAttempts ? 'dead' : 'failed', lastError: error instanceof Error ? error.message : 'Delivery failed', availableAt: new Date(Date.now() + Math.min(300_000, 2 ** attempts * 1000)) } });
+        const plan = webhookRetryPlan(error, attempts, maxAttempts);
+        await this.prisma.webhookDelivery.updateMany({ where, data: { status: plan.dead ? 'dead' : 'failed', lastError: plan.reason, availableAt: plan.availableAt } });
       }
     }
     const remaining = await this.prisma.webhookDelivery.findMany({ where: { outboxMessageId: id, status: { not: 'delivered' } }, orderBy: { availableAt: 'asc' } });

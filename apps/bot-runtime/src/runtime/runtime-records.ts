@@ -19,7 +19,7 @@ export async function startRuntimeStatus(prisma: PrismaService, account: Runtime
       status: 'running',
       pid: process.pid,
       hostname: process.env.HOSTNAME,
-      version: process.env.npm_package_version ?? '1.0.3',
+      version: process.env.npm_package_version ?? '1.0.4',
       metadata: { username: account.username ?? null, mode: account.mode } as never,
     },
   });
@@ -114,8 +114,10 @@ export async function markOutboundSent(prisma: PrismaService, id: string, provid
 export async function markOutboundFailed(prisma: PrismaService, id: string, error: unknown): Promise<void> {
   if (!id) return;
   const message = error instanceof Error ? error.name : 'DeliveryError';
+  // Discord interaction tokens are single-use/short-lived. There is no safe
+  // worker replay for an acknowledgement that may already have reached Discord.
   await prisma.botOutboundMessage.update({
     where: { id },
-    data: { status: 'failed', attempts: { increment: 1 }, lastError: message, availableAt: new Date(Date.now() + 60_000) },
+    data: { status: 'dead', attempts: { increment: 1 }, lastError: `DISCORD_INTERACTION_OUTCOME_UNKNOWN:${message}` },
   });
 }
